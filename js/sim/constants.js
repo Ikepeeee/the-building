@@ -70,6 +70,14 @@ export const TYPES = {
   skyLounge:   { name: 'スカイラウンジ', cat: 'resort', w: 24, cost: 500000, price: 150, open: [11, 24], star: 3, only: 'high', minF: 19, scenario: 'seaside', desc: '20F以上の展望ラウンジ。高い階ほど客が増え、夜景で夜の売上が伸びる' },
   cottage:     { name: 'コテージ', cat: 'resort', w: 16, cost: 120000, cap: 4, price: 4000, star: 2, outdoor: true, scenario: 'seaside', desc: '屋外の宿泊施設（コテージ・グランピング）。浜・地上・屋上に置く。清掃が必要。冬は客が減る' },
   seaChapel:   { name: '海のチャペル', cat: 'resort', w: 24, cost: 1500000, star: 5, only: 'high', minF: 29, scenario: 'seaside', desc: '30F以上に建てる。夕日の結婚式が挙がれば「伝説のリゾート」' },
+  // ---- シナリオ専用（ビジネス街: scenario 'downtown'） ----
+  bigOffice:   { name: '大型オフィス', cat: 'business', w: 40, cost: 300000, cap: 24, rent: 30000, star: 1, only: 'aboveGround', scenario: 'downtown', desc: 'ワンフロア級の広いオフィス。24人の大企業が入居し、平日の賃料が大きい' },
+  coworking:   { name: 'コワーキング', cat: 'business', w: 16, cost: 120000, price: 60, open: [8, 22], star: 2, only: 'aboveGround', scenario: 'downtown', desc: 'フリーランスや出張者が使う共有オフィス。平日の利用料' },
+  conference:  { name: 'カンファレンスセンター', cat: 'business', w: 40, h: 2, cost: 900000, price: 400, open: [9, 19], star: 3, scenario: 'downtown', desc: '2フロア分。平日に会議や展示会が開かれ、外から大勢が来る' },
+  cafeteria:   { name: '社員食堂', cat: 'welfare', w: 24, cost: 150000, price: 25, open: [7, 20], star: 2, scenario: 'downtown', desc: 'オフィスワーカー向けの安い食堂。昼の混雑を吸収し、働く人の評価が上がる' },
+  daycare:     { name: '託児所', cat: 'welfare', w: 16, cost: 200000, cap: 20, star: 3, only: 'aboveGround', scenario: 'downtown', desc: '子どもを預けて働ける。子育て中のワーカーの評価が上がり、退去が減る' },
+  gym:         { name: 'フィットネスジム', cat: 'welfare', w: 24, cost: 250000, price: 30, open: [6, 23], star: 3, scenario: 'downtown', desc: '始業前と終業後に混む。ワーカーのストレスが下がる' },
+  headquarters:{ name: '本社フロア', cat: 'business', w: 60, h: 2, cost: 5000000, star: 5, only: 'high', minF: 39, scenario: 'downtown', desc: '40F以上の2フロア。世界的企業の本社を誘致し、移転式典が成功すれば「街のランドマーク」' },
 };
 
 export const TOOL_CATS = [
@@ -82,6 +90,8 @@ export const TOOL_CATS = [
   { id: 'service', name: 'サービス' },
   { id: 'special', name: '特別' },
   { id: 'resort', name: 'リゾート' },   // シナリオ専用の施設があるときだけ表示
+  { id: 'business', name: 'ビジネス' }, // ビジネス街の専用施設
+  { id: 'welfare', name: '福利厚生' },  // ビジネス街の専用施設
 ];
 
 // ---- テナントのバリエーション（v2） ----
@@ -95,6 +105,7 @@ export const VARIANTS = {
   hotelSuite:  ['classic', 'modern', 'japanese'],
   hotelFamily: ['bunk', 'tatami', 'kids'],
   cottage:     ['wood', 'glamping', 'dome'],
+  bigOffice:   ['glass', 'finance', 'tech', 'trading'],
   umiNoIe:     ['yakisoba', 'kakigori', 'beachbar', 'surfshop', 'ramune'],
   fastfood:    ['burger', 'ramen', 'sushi', 'pizza', 'cafe', 'curry', 'donut'],
   restaurant:  ['french', 'italian', 'chinese', 'japanese', 'steak'],

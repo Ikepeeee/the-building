@@ -4,6 +4,7 @@ import { DAY, W, STAR_POP, TYPES, floorName, fmtMoney } from './constants.js';
 
 import { FI, HOTEL, TENANT, SIM, burnable } from './rules.js';
 import { clamp } from './util.js';
+import { GOAL_METRICS } from './scenarios.js';
 
 export const EventsMixin = {
   // ================= プロンプト =================
@@ -640,6 +641,17 @@ export const EventsMixin = {
         this.msg(`ロビーから${vname}までの経路がないため、結婚式は延期されました`, 'bad', cath.f, cath.x + cath.w / 2);
       }
       return false;
+    }
+    // 伝説のリゾートの式は、プロポーズ（★5）からの準備の日数がたってから
+    if (!force && wd && wd.prepDays && this.scn && this.scn.story && typeof this.scn.story.star5 === 'number' && this.day < this.scn.story.star5 + wd.prepDays) return false;
+    // 評判が落ちている週は延期（直近30日のレビュー）
+    if (!force && wd && wd.review) {
+      const rv = GOAL_METRICS.hotelReview30(this);
+      if (rv === null || rv < wd.review) {
+        this.flags.weddingNext = this.day + (wd.postponeDays || 7);
+        this.msg(`ホテルの評判（直近30日 ${rv === null ? '—' : '★' + rv.toFixed(1)}）が★${wd.review.toFixed(1)}に届かないため、結婚式は${wd.postponeDays || 7}日延期になりました`, 'bad', cath.f, cath.x + cath.w / 2);
+        return false;
+      }
     }
     const span = wd ? wd.minutes : 180;
     const w = { deadline: force ? this.time + span : this.day * DAY + (wd ? wd.hour * 60 + wd.minutes : 14 * 60), people: [], arrived: 0, worst: 0, done: false, cath, legend: !!(wd && wd.ending === 'legend') };

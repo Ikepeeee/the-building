@@ -155,3 +155,36 @@ export function deepTile() {
     for (let y = 0; y < 64; y += 16) for (let x = (y / 2) % 16; x < 64; x += 16) { p.line(x, y, x + 6, y + 6, '#3a5262'); }
   });
 }
+
+// ================= ビジネス街（theme:'business'）の遠景 =================
+// 高層ビル群のシルエット（3層）。昼と夜の2種。夜は窓の明かり・ネオン。航空障害灯の位置は c.tops に残す
+const CITY_W = 1024;
+export { CITY_W };
+export function citySprite(layer, night) {
+  return once('city' + layer + (night ? 'n' : 'd'), CITY_W, 320, (p) => {
+    const r = rng(5150 + layer * 97);
+    const H = 320;
+    const col = night ? ['#1c2440', '#151b30', '#0e1222'][layer] : ['#a8b8cc', '#8494aa', '#5e6a80'][layer];
+    const win = night ? null : shade(col, 0.18);
+    const tops = [];
+    let x = 0;
+    while (x < CITY_W) {
+      const w = 34 + ((r() * 60) | 0);
+      const h = Math.round((layer === 0 ? 150 : layer === 1 ? 110 : 70) + r() * (layer === 0 ? 160 : layer === 1 ? 130 : 90));
+      const top = H - h;
+      p.r(x, top, w - 3, h, col);
+      if (r() < 0.4) { p.r(x + 4, top - 6, w - 11, 6, col); }                 // 段差の屋上
+      if (r() < 0.35) { p.r(x + (w >> 1) - 1, top - 18, 2, 12, col); tops.push([x + (w >> 1), top - 18]); }   // アンテナ
+      else tops.push([x + 3, top - (r() < 0.4 ? 6 : 0)]);
+      // 窓
+      for (let yy = top + 6; yy < H - 4; yy += 6) for (let xx = x + 4; xx < x + w - 7; xx += 6) {
+        if (night) { if (r() < (layer === 2 ? 0.45 : 0.3)) p.r(xx, yy, 3, 2, r() < 0.85 ? '#ffd870' : '#c8e8ff'); }
+        else if ((xx + yy) % 12 === 0 || r() < 0.4) p.r(xx, yy, 3, 2, win);
+      }
+      // ネオン（近い層・夜）
+      if (night && layer === 2 && r() < 0.35) { const nc = ['#ff4fa0', '#40e0ff', '#ffe040', '#a060ff'][(r() * 4) | 0]; p.r(x + 4, top + 10, Math.min(20, w - 10), 4, nc); p.r(x + 5, top + 11, Math.min(18, w - 12), 2, shade(nc, 0.4)); }
+      x += w;
+    }
+    p.c.tops = tops;
+  });
+}

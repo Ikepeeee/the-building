@@ -74,20 +74,65 @@ export const ScenarioMixin = {
     const def = this.scenarioDef, R = def.stars[n];
     if (!R) return [];
     const out = [];
+    if (R.visitors30) {
+      // 目標は月ごとに変えられる（{ 月: 人数 }）。観光シーズンは高く、冬は低め
+      const tgt = this.visitors30Target(R);
+      const v = this.visitAvg(30), n = this.visitHist.length;
+      out.push({ label: `30日平均の来訪者 ${tgt.toLocaleString('en-US')}人（${this.date.month}月の目標・現在 ${Math.round(v).toLocaleString('en-US')}人${n < 30 ? `・記録${n}日` : ''}）`, done: n >= 30 && v >= tgt });
+    }
     if (R.visitors) out.push({ label: `1日の来訪者 ${R.visitors.toLocaleString('en-US')}人（直近3日の平均 ${Math.round(this.visitorsPerDay).toLocaleString('en-US')}人）`, done: this.visitorsPerDay >= R.visitors });
     for (const t of R.types || []) out.push({ label: t === 'seaChapel' ? `${floorName(TYPES.seaChapel.minF)}以上の${TYPES[t].name}` : TYPES[t].name, done: (this.byType[t] || []).length > 0 });
     for (const a of R.anyOf || []) out.push({ label: a.label, done: a.types.some((t) => (this.byType[t] || []).length > 0) });
     for (const c of R.counts || []) {
       const n = (this.byType[c.type] || []).length;
-      out.push({ label: `${TYPES[c.type].name} ${c.n}室（現在 ${n}室）`, done: n >= c.n });
+      const u = c.unit || '室';
+      out.push({ label: `${TYPES[c.type].name} ${c.n}${u}（現在 ${n}${u}）`, done: n >= c.n });
     }
     if (R.vip) out.push({ label: 'VIPの高評価', done: this.flags.vipOk, vip: true });
     if (R.review) {
       const v = GOAL_METRICS.hotelReviewAll(this);
       out.push({ label: `ホテルの平均レビュー★${R.review.toFixed(1)}（現在 ${v === null ? '—' : '★' + v.toFixed(1)}）`, done: v !== null && v >= R.review });
     }
+    if (R.review30) {
+      const v = GOAL_METRICS.hotelReview30(this);
+      out.push({ label: `直近30日のホテルの平均レビュー★${R.review30.toFixed(1)}（現在 ${v === null ? '—' : '★' + v.toFixed(1)}）`, done: v !== null && v >= R.review30 });
+    }
     if (R.wedding) out.push({ label: '夕日の結婚式', done: this.legend });
     return out;
+  },
+
+  // ---- リゾートの維持費（★が上がるほど基準が上がる） ----
+  upkeepOf(o) {
+    const U = this.scenarioDef && this.scenarioDef.upkeep;
+    const base = U && U.types[o.type];
+    return base ? Math.round(base * (U.byStar[this.star] ?? 1)) : 0;
+  },
+  scenarioUpkeep() {
+    const U = this.scenarioDef && this.scenarioDef.upkeep;
+    if (!U) return 0;
+    let c = 0;
+    for (const t in U.types) for (const o of this.byType[t] || []) if (!o.destroyed) c += this.upkeepOf(o);
+    // 浜の監視・清掃・宣伝（固定）と、客室ごとのサービス水準
+    const k = U.byStar[this.star] ?? 1;
+    c += Math.round(((U.base || 0) + (U.perRoom || 0) * GOAL_METRICS.hotelRooms(this)) * k);
+    return c;
+  },
+  visitors30Target(R) { return typeof R.visitors30 === 'number' ? R.visitors30 : R.visitors30[this.date.month] ?? 0; },
+  // 同じ種類の目玉施設は、2つ目・3つ目…ほど呼べる客が減る（1, 0.67, 0.5, 0.4…）。種類をそろえるほうが効く
+  sameKindMul(i, type = 'aquarium') {
+    const k = this.scenarioDef && this.scenarioDef.sameKind;
+    return k && k.types.includes(type) ? 1 / (1 + k.drop * i) : 1;
+  },
+  // 冬（オフシーズン）は、季節に関係ない目玉施設（水族館・遊園地など）にも客足が鈍る
+  offSeasonMul() {
+    const O = this.scenarioDef && this.scenarioDef.offSeason;
+    return O && O.months.includes(this.date.month) ? O.mul : 1;
+  },
+  // 宿泊客の期待（★が上がるほど辛口）。{ plain4, stress, wait } を addReview が使う
+  guestExpectation() {
+    const E = this.scenarioDef && this.scenarioDef.expectations;
+    const k = E ? Math.max(0, this.star - E.from + 1) : 0;
+    return { plain4: 0.3 + (E ? E.plain4 * k : 0), stress: 15 - (E ? E.stress * k : 0), stressBad: 40 - (E ? E.stress * 2 * k : 0), wait: 3 - (E ? E.wait * k : 0) };
   },
 
   // ---- 施設ごとの時間・価格の倍率（海辺の専用施設） ----
@@ -127,14 +172,17 @@ export const ScenarioMixin = {
   showCrowd(h) {
     const D = this.scenarioDef && this.scenarioDef.aquariumShow;
     if (!D || this.isTyphoon()) return;
-    for (const o of this.byType.aquarium || []) {
+    const list = this.byType.aquarium || [];
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
       if (o.burning || o.destroyed || this.entranceDist(o.f, o.x + o.w / 2) === Infinity) continue;
+      const kind = this.sameKindMul(i);
       for (const st of D.times) {
         const lead = st - 30;
         if (lead < h * 60 || lead >= h * 60 + 60) continue;
         const rain = this.weather && this.weather.kind === 'rain' ? D.rain : 1;
-        const n = Math.floor(D.crowd * rain * this.evalFactor(o) * (0.6 + this.r() * 0.8));
-        for (let i = 0; i < n; i++) this.at(this.day * DAY + lead + this.rand(30), () => this.visit(o));
+        const n = Math.floor(D.crowd * kind * rain * this.evalFactor(o) * (0.6 + this.r() * 0.8));
+        for (let k = 0; k < n; k++) this.at(this.day * DAY + lead + this.rand(30), () => this.visit(o));
       }
     }
   },
@@ -220,10 +268,12 @@ export const ScenarioMixin = {
     this.showCrowd(h);
     this.festivalCrowd(h);
     for (const [t, A] of Object.entries(def.attractions || {})) {
-      for (const o of this.byType[t] || []) {
+      const list = this.byType[t] || [];
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i];
         if (o.burning || !this.isOpen(o, h)) continue;
         if (this.entranceDist(o.f, o.x + o.w / 2) === Infinity) continue;
-        const lam = A.rate * this.timeMul(o, h) * (A.season ? this.seasonMul() : 1) * this.weatherVisitorMul() * this.evalFactor(o) * this.outdoorMul(o);
+        const lam = A.rate * this.sameKindMul(i, t) * this.timeMul(o, h) * (A.season ? this.seasonMul() : this.offSeasonMul()) * this.weatherVisitorMul() * this.evalFactor(o) * this.outdoorMul(o);
         const n = Math.floor(lam * (0.5 + this.r()));
         for (let i = 0; i < n; i++) this.later(this.rand(55), () => this.visit(o));
       }
@@ -284,6 +334,9 @@ export const ScenarioMixin = {
     if ((this.byType.aquarium || []).length) this.storyOnce('firstAquarium');
     if ((this.byType.terraceCafe || []).length || (this.byType.beerGarden || []).length) this.storyOnce('firstOutdoor');
     if ((this.byType.amusement || []).length) this.storyOnce('firstAmusement');
+    if ((this.byType.nightPool || []).length) this.storyOnce('firstPool');
+    if ((this.byType.cottage || []).length) this.storyOnce('firstCottage');
+    if ((this.byType.skyLounge || []).length) this.storyOnce('firstLounge');
     if ((this.byType.seaChapel || []).length) this.storyOnce('chapelBuilt');
     if (sc.state === 'playing' && this.scenarioGoals().every((g) => g.done)) this.clearScenario();
   },

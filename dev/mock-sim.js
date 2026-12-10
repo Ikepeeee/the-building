@@ -28,6 +28,23 @@ export class MockTower {
     this.weather = opt.weather ? { kind: opt.weather, intensity: opt.intensity != null ? opt.intensity : 0.85, until: 1e12 } : null;
     this.minFloor = opt.minFloor != null ? opt.minFloor : (this.theme === 'seaside' ? -2 : MIN_F);
     this.winter = !!opt.winter;
+    if (this.theme === 'business') {
+      // §22: ビジネス街の専用施設
+      const place = (type, f, x, extra) => {
+        const T = TYPES[type]; const w = T.w, h = T.h || 1;
+        for (let ff = f; ff < f + h; ff++) for (let xx = x; xx < x + w; xx++) { const id = this.grid[ff][xx]; if (id > 0) { const o = this.objs.get(id); if (o) { for (let a = o.f; a < o.f + (o.h || 1); a++) for (let b = o.x; b < o.x + o.w; b++) if (this.grid[a][b] === id) this.grid[a][b] = -1; this.objs.delete(id); } } }
+        const o = this.add(type, f, x, extra); return o;
+      };
+      for (let i = 0; i < 4; i++) place('bigOffice', 3 + i, 150, { variant: i, inCount: 12 + i * 4, brand: ['グラス企画', '中央フィナンシャル', 'ネオラボ', '東西マーケッツ'][i] });
+      place('bigOffice', 7, 150, { occupied: false });
+      place('coworking', 3, 190, { inCount: 7 }); place('cafeteria', 4, 190, { inCount: 14 }); place('daycare', 5, 190, { inCount: 9 });
+      place('gym', 6, 190, { inCount: 10 });
+      place('conference', 8, 150, { inCount: 30 }); this.floor(9, 150, 189);
+      place('headquarters', 40, 78, { inCount: 12 }); this.floor(41, 78, 137);
+      let wi = 0;
+      for (const p of this.walkers) if (p.kind === 'worker' && (wi++ % 4 === 0)) p.needsDaycare = true;
+      if (opt.ribbon) this.effects.push({ kind: 'ribbon', f: 40, x: 100, t0: this.time, dur: 60, _loop: true });
+    }
     if (this.theme === 'seaside') {
       // §17: 海辺専用の施設（重なる施設は取り除いてから置く）
       const place = (type, f, x, extra) => {

@@ -198,10 +198,11 @@ export const PeopleMixin = {
     const st = o.stayStress || 0, wt = o.stayWait || 0;
     let stars = 5;
     if (this.scenarioDef) {
-      // シナリオでは辛め: 問題が無くても3割は★4、移動や待ちにも敏感
-      if (this.r() >= 0.7) stars = 4;
-      if (st >= 40) { stars -= 2; causes.push('stress'); } else if (st >= 15) { stars -= 1; causes.push('stress'); }
-      if (wt >= 3) { stars -= 1; causes.push('wait'); }
+      // シナリオでは辛め: 問題が無くても3割は★4、移動や待ちにも敏感。★が上がるほど期待も上がる
+      const E = this.guestExpectation();
+      if (this.r() < E.plain4) stars = 4;
+      if (st >= E.stressBad) { stars -= 2; causes.push('stress'); } else if (st >= E.stress) { stars -= 1; causes.push('stress'); }
+      if (wt >= E.wait) { stars -= 1; causes.push('wait'); }
     } else {
       if (st >= 60) { stars -= 2; causes.push('stress'); } else if (st >= 30) { stars -= 1; causes.push('stress'); }
       if (wt >= 8) { stars -= 1; causes.push('wait'); }

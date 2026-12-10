@@ -2,7 +2,7 @@
 // const r = new Renderer(canvas, sim); r.resize(w, h); r.render(view); r.setSim(sim);
 import { TILE_W, FLOOR_H, W, MIN_F, MAX_F, DAY, LOBBY_FLOORS, TYPES, floorName } from '../sim/constants.js';
 import { makeFacilitySprite, lobbyTile, floorTile, shaftSeg, carSprite, CAR_H, SPRITE_TOP, treeSprite, machineRoom, pitSprite, bridgeTile, WHEEL, COASTER, DOLPHIN_POOL, dolphinSprite, fireEscapeSprite, fireEscapeTop, ESC_W, frameTile, craneSprite, truckSprite } from './facilities.js';
-import { SEA_H, WAVE_W, waveFrame, islandSprite, boatSprite, gullSprite, lighthouseSprite, palmSprite, sandStrata, deepTile } from './seaside.js';
+import { SEA_H, WAVE_W, waveFrame, islandSprite, boatSprite, gullSprite, lighthouseSprite, palmSprite, sandStrata, deepTile, citySprite, CITY_W } from './seaside.js';
 import { heliSprite, planeSprite, bannerPlaneSprite, bannerSprite } from './vehicles.js';
 import { peopleAtlas, KIND_INDEX, PW, PH, stressIndex, STRESS_COLORS } from './people.js';
 import {
@@ -22,14 +22,16 @@ const VIS_CAP = {
   office: 6, condo: 4, hotelSingle: 1, hotelTwin: 2, hotelSuite: 3, fastfood: 9, restaurant: 8, shop: 5,
   cinema: 10, partyHall: 14, security: 6, housekeeping: 6, medical: 6, metro: 14, cathedral: 12,
   umiNoIe: 7, onsen: 14, aquarium: 30, seaChapel: 10, hotelFamily: 4, terraceCafe: 6, beerGarden: 12, amusement: 10, nightPool: 7, skyLounge: 7, cottage: 4,
+  bigOffice: 24, coworking: 8, conference: 30, cafeteria: 14, daycare: 12, gym: 12, headquarters: 16,
 };
-const COMMERCE = new Set(['fastfood', 'restaurant', 'shop', 'cinema', 'partyHall', 'umiNoIe', 'onsen', 'aquarium', 'terraceCafe', 'beerGarden', 'amusement', 'nightPool', 'skyLounge']);
-const ROOMS = new Set(['office', 'condo', 'hotelSingle', 'hotelTwin', 'hotelSuite', 'hotelFamily', 'cottage']);
-const SERVICE = new Set(['security', 'housekeeping', 'medical']);
-const EVAL_TYPES = new Set(['office', 'condo', 'hotelSingle', 'hotelTwin', 'hotelSuite', 'fastfood', 'restaurant', 'shop', 'cinema', 'partyHall', 'umiNoIe', 'onsen', 'aquarium', 'terraceCafe', 'beerGarden', 'amusement', 'hotelFamily', 'nightPool', 'skyLounge', 'cottage']);
+const COMMERCE = new Set(['fastfood', 'restaurant', 'shop', 'cinema', 'partyHall', 'umiNoIe', 'onsen', 'aquarium', 'terraceCafe', 'beerGarden', 'amusement', 'nightPool', 'skyLounge', 'coworking', 'conference', 'cafeteria', 'gym']);
+const ROOMS = new Set(['office', 'condo', 'hotelSingle', 'hotelTwin', 'hotelSuite', 'hotelFamily', 'cottage', 'bigOffice', 'headquarters']);
+const SERVICE = new Set(['security', 'housekeeping', 'medical', 'daycare']);
+const EVAL_TYPES = new Set(['office', 'condo', 'hotelSingle', 'hotelTwin', 'hotelSuite', 'fastfood', 'restaurant', 'shop', 'cinema', 'partyHall', 'umiNoIe', 'onsen', 'aquarium', 'terraceCafe', 'beerGarden', 'amusement', 'hotelFamily', 'nightPool', 'skyLounge', 'cottage', 'bigOffice', 'coworking', 'conference', 'cafeteria', 'gym']);
 const EVAL_COL = { good: '#38d8ff', fair: '#f4d020', bad: '#f03030' };
 
 const isElev = (t) => t === 'elevator' || t === 'express';
+const DAYCARE_PARTY = { type: 'family', size: 3 };
 const FLOOR_LABEL = (f) => floorName(f).replace(/F$/, '');
 const num = (v, d = 0) => (typeof v === 'number' && isFinite(v) ? v : d);
 
@@ -134,15 +136,14 @@ export class Renderer {
     this.simTime = num(sim && sim.time, 0);
     // テーマと天気（フリープレイは 'default' / null で、従来と同じ描画）
     this.seaside = !!(sim && sim.theme === 'seaside');
+    this.business = !!(sim && sim.theme === 'business');
     const wx = sim && sim.weather;
     this.weather = wx && typeof wx === 'object' && (wx.kind === 'typhoon' || wx.kind === 'rain') ? wx : null;
     this.storm = this.weather ? Math.max(0, Math.min(1, num(this.weather.intensity, 0.7))) * (this.weather.kind === 'typhoon' ? 1 : 0.6) : 0;
 
-    if (this.opts.bgCache) this.drawBackgroundCached(hour, night, wx0, wy0, wx1, wy1);
-    else {
-      this.drawSky(hour, night, wx0, wy0, wx1, wy1);
-      this.drawGround(wx0, wy0, wx1, wy1);
-    }
+    // 背景（失敗しても描画を止めない）
+    if (this.opts.bgCache) this.phase(() => this.drawBackgroundCached(hour, night, wx0, wy0, wx1, wy1));
+    else this.phase(() => { this.drawSky(hour, night, wx0, wy0, wx1, wy1); this.drawGround(wx0, wy0, wx1, wy1); });
 
     if (sim) {
       const fHi = Math.min(MAX_F, Math.floor(-wy0 / FH));
@@ -282,6 +283,7 @@ export class Renderer {
     }
     if (storm < 0.6) this.drawPlanes(hour, night, skyH);
     if (this.seaside) this.drawSea(hour, night, wx0, wy0, wx1, wy1);
+    if (this.business) this.drawCity(hour, night, wx0, wy0, wx1, wy1);
   }
 
   // 背景（空・星・雲・飛行機・地層・木。海辺では海・波・島・船・ヤシも）を画面サイズの 1 枚にまとめ、
@@ -310,6 +312,67 @@ export class Renderer {
       this.stats.bgRedraw = (this.stats.bgRedraw || 0) + 1;
     }
     this.ctx.drawImage(bg, 0, 0);
+  }
+
+  // ---------------- ビジネス街（business）の遠景: ビル群・高架の電車・道路と車・歩行者・舞う紙・航空障害灯 ----------------
+  drawCity(hour, night, wx0, wy0, wx1, wy1) {
+    if (wy0 > 0 || wy1 < -340) { if (wy1 < -340) return; }
+    const ctx = this.ctx, ms = this.nowMs;
+    for (let L = 0; L < 3; L++) {
+      const off = L * 337;
+      const d = citySprite(L, false), n = citySprite(L, true);
+      for (let x = Math.floor((wx0 + off) / CITY_W) * CITY_W - off; x < wx1; x += CITY_W) {
+        if (night < 0.95) this.img(d, x, -d.height, CITY_W, d.height);
+        if (night > 0.05) { ctx.globalAlpha = night; this.img(n, x, -n.height, CITY_W, n.height); ctx.globalAlpha = 1; }
+        // 航空障害灯（夜に点滅）
+        if (night > 0.3 && ((ms / 700) | 0) % 2 === 0) for (const [tx, ty] of n.tops) this.rect1(x + tx, -n.height + ty - 1, 1.5, 1.5, '#ff3030');
+      }
+    }
+    // 高架の線路と電車
+    const vy = -54;
+    this.rect(wx0 - 8, vy, wx1 - wx0 + 16, 4, night > 0.5 ? '#2a2e3a' : '#7a8290');
+    this.rect(wx0 - 8, vy + 4, wx1 - wx0 + 16, 1, '#3a3e48');
+    for (let x = Math.floor(wx0 / 64) * 64; x < wx1; x += 64) this.rect(x, vy + 5, 5, -vy - 5, night > 0.5 ? '#22262e' : '#8a929e');
+    const T = this.simTime, per = 37, ph = ((T % per) + per) % per / 5;
+    if (ph < 1) {
+      const span = WORLD_W + 900, tx = -450 + ph * span;
+      for (let c = 0; c < 4; c++) {
+        const cx = tx + c * 62;
+        if (cx + 60 < wx0 || cx > wx1) continue;
+        this.rect(cx, vy - 14, 60, 14, '#d8dde4'); this.rect(cx, vy - 6, 60, 2, '#2a9a5a');
+        for (let k = 0; k < 6; k++) this.rect(cx + 4 + k * 9, vy - 12, 6, 4, night > 0.5 ? '#ffe8a0' : '#5a7a9a');
+      }
+    }
+    // 道路の車と歩行者（地面のすぐ上）
+    if (wy1 > -30 && wy0 < 0) {
+      const span = WORLD_W + 800;
+      for (let i = 0; i < 10; i++) {
+        const dir = i % 2 ? 1 : -1, sp = 0.012 + hash2(i, 61) * 0.015;
+        const x = (((hash2(i, 62) * span + dir * ms * sp) % span) + span) % span - 400;
+        if (x + 16 < wx0 || x > wx1) continue;
+        const c = ['#d03030', '#3a6ad0', '#f4f4f4', '#2a2a2e', '#e0b020', '#40a060'][i % 6];
+        this.rect(x, -6, 15, 4, c); this.rect(x + 3, -8, 8, 2, c); this.rect(x + 4, -8, 6, 1, '#9ad0e8');
+        this.rect(x + 2, -2, 3, 2, '#111'); this.rect(x + 10, -2, 3, 2, '#111');
+        if (night > 0.4) this.rect(dir > 0 ? x + 15 : x - 1, -5, 1, 1, '#fff6c0');
+      }
+      const atlas = this.atlas || (this.atlas = peopleAtlas());
+      for (let i = 0; i < 18; i++) {
+        const dir = i % 2, sp = 0.004 + hash2(i, 71) * 0.004;
+        const x = (((hash2(i, 72) * span + (dir ? 1 : -1) * ms * sp) % span) + span) % span - 400;
+        if (x < wx0 - 4 || x > wx1) continue;
+        const ki = i % 5 === 0 ? KIND_INDEX.child : KIND_INDEX.worker;
+        const fr = ((x / 2) | 0) & 1;
+        const x0 = this.X(x - 3.5), x1 = this.X(x + 3.5), y0 = this.Y(-9 - PH + 8 - 8 + 8), y1 = this.Y(-9 + 8);
+        ctx.drawImage(atlas, (fr * 2 + dir) * PW, ki * PH, PW, PH, x0, this.Y(-PH - 1), x1 - x0, this.Y(-1) - this.Y(-PH - 1));
+      }
+    }
+    // ビル風に舞う紙
+    for (let i = 0; i < 8; i++) {
+      const ph2 = ((ms / 9000) + hash2(i, 81)) % 1;
+      const x = wx0 + ((hash2(i, 82) + ph2 * 0.6) % 1) * (wx1 - wx0);
+      const y = -20 - hash2(i, 83) * 120 + Math.sin(ms / 500 + i) * 8;
+      this.rect1(x, y, ((ms / 200 + i) | 0) % 2 ? 2 : 1, 1, '#f4f4f0');
+    }
   }
 
   // ---------------- 海辺（seaside）の遠景: 海・波・島・灯台・船・カモメ ----------------
@@ -493,6 +556,12 @@ export class Renderer {
       ctx.fillStyle = '#4c443e';
       const y = Math.max(0, this.Y(STRATA_H));
       ctx.fillRect(0, y, this.canvas.width, this.canvas.height - y);
+    }
+    if (this.business && wy0 < 8) {
+      // 歩道と車道（アスファルト、白い破線）
+      this.rect(wx0 - 8, 0, wx1 - wx0 + 16, 2, '#b8b8b4'); this.rect(wx0 - 8, 2, wx1 - wx0 + 16, 1, '#7a7a78');
+      this.rect(wx0 - 8, 3, wx1 - wx0 + 16, 5, '#3a3a3e');
+      for (let x = Math.floor(wx0 / 24) * 24; x < wx1; x += 24) this.rect(x, 5, 10, 1, '#e8e8e8');
     }
     this.drawTrees(wx0, wx1);
   }
@@ -1661,7 +1730,9 @@ export class Renderer {
       ctx.drawImage(atlas, sx, sy, PW, PH, x0, y0, x1 - x0, y1 - y0);
       count++;
       // 連れ（家族は子ども 1〜2 人、カップルは手をつないだもう 1 人）。最大 2 体まで
-      const pt = p.party;
+      let pt = p.party;
+      // 託児所に預ける人は朝夕に子どもを連れて歩く
+      if (!pt && p.needsDaycare && ((this.hour >= 7 && this.hour < 10) || (this.hour >= 17 && this.hour < 20))) pt = DAYCARE_PARTY;
       if (pt && (pt.type === 'family' || pt.type === 'couple')) {
         const back = facing ? -1 : 1;   // 進行方向の後ろ側に並ぶ
         const fam = pt.type === 'family';
@@ -2108,6 +2179,19 @@ export class Renderer {
       }
       ctx.globalAlpha = 1;
       this.drawConfetti(cx, cy, pr, ms);
+    } else if (kind === 'ribbon') {
+      // テープカット: 赤いリボンと蝶結び。半分過ぎで切れて垂れ、紙吹雪
+      const y = cy + 2, w = 60;
+      if (pr < 0.5) {
+        this.rect(cx - w, y, w * 2, 1.5, '#e02030');
+        this.rect(cx - 4, y - 3, 3, 3, '#e02030'); this.rect(cx + 1, y - 3, 3, 3, '#e02030'); this.rect(cx - 1, y - 1, 2, 2, '#ff6070');
+        this.rect(cx - 2, y + 1, 1, 5, '#e02030'); this.rect(cx + 1, y + 1, 1, 5, '#e02030');
+      } else {
+        const k = Math.min(1, (pr - 0.5) * 4);
+        for (const sgn of [-1, 1]) { for (let i = 0; i < 12; i++) this.rect(cx + sgn * (w - i * 5), y + (12 - i) * 0 + i * k * 1.2, 5, 1.5, '#e02030'); }
+        this.drawConfetti(cx, cy, pr, ms);
+      }
+      this.rect(cx - w - 2, y - 6, 2, 10, '#c8a040'); this.rect(cx + w, y - 6, 2, 10, '#c8a040');
     } else if (kind === 'confetti') {
       this.drawConfetti(cx, cy, pr, ms);
     } else if (kind === 'fireworks') {

@@ -5,7 +5,7 @@ import { Tower, TYPES, DAY, W, LOBBY_FLOORS, AutoPlayer, autoPlay, buildMegaTowe
 import { VARIANTS } from '../js/sim/constants.js';
 import { SCENARIOS, GOAL_METRICS } from '../js/sim/scenarios.js';
 import { runStrategy } from './balance.mjs';
-import { runSeaside, SeasidePlayer } from './scenario.mjs';
+import { runSeaside, runSeasideLong, SeasidePlayer } from './scenario.mjs';
 import { SIM } from '../js/sim/rules.js';
 import { MIN_F, MAX_F, START_MONEY, fmtMoney } from '../js/sim/constants.js';
 
@@ -2252,9 +2252,9 @@ test('§18 ★の条件（海の家・警備室・スーパー銭湯・屋外レ
   assert.equal(s.star, 2, '屋外レストランが必要');
   mustBuild(s, 'beerGarden', { f: 0, x: 100 });
   assert.equal(s.star, 3);
-  assert.deepEqual(labels(), ['1日の来訪者 1,500人', '水族館', 'ファミリールーム 10室', 'VIPの高評価']);
+  assert.deepEqual(labels(), ['1日の来訪者 2,000人', '水族館', '屋外プール', 'ファミリールーム 10室', 'VIPの高評価']);
   s.star = 4;
-  assert.deepEqual(labels(), ['1日の来訪者 2,500人', '遊園地', 'ホテルの平均レビュー★4.5']);
+  assert.deepEqual(labels(), ['30日平均の来訪者 5,500人', '遊園地', 'スカイラウンジ', 'コテージ 4棟', '直近30日のホテルの平均レビュー★4.5']);
   s.star = 5;
   assert.equal(s.starProgress().next, 'TOWER');
   assert.deepEqual(s.starProgress().reqs.map((r) => r.label), ['30F以上の海のチャペル', '夕日の結婚式']);
@@ -2389,6 +2389,9 @@ test('§17 海のチャペルで夕日の結婚式 → 伝説のリゾート（t
   mustBuild(s, 'elevator', { f: 0, f2: 29, x: 50 });
   s.act(s.transportAt(1, 50), 'addCar');
   mustBuild(s, 'seaChapel', { f: 29, x: 0 });
+  // 式には直近30日のレビュー★4.5以上が要る
+  mustBuild(s, 'hotelSingle', { f: 5, x: 0 });
+  s.objAt(5, 0).reviews = Array.from({ length: 12 }, () => ({ stars: 5, text: 'よかった', day: 0, name: '客' }));
   const tw = []; s.on('tower', (e) => tw.push(e));
   const pr = []; s.on('prompt', (p) => { pr.push(p); s.answer(p.id, 'ok'); });
   const ev = []; s.on('scenario', (e) => ev.push(e));
@@ -3016,6 +3019,138 @@ test('§21 eventStart: 事件・催しが実際に始まったときに1回だ�
     assert.equal(ev2.filter((e) => e.kind === 'fireworks').length, 1);
     ev.forEach(shape);
   }
+});
+
+// ====================================================================
+// §23 海辺の終盤（維持費・期待・30日平均・同じ種類・冬・式の準備）
+// ====================================================================
+test('§23 リゾートの維持費: ★3 まではかからず、★4 で基準、★5 で1.5倍。フリープレイには無い', () => {
+  const s = seaside19(230);
+  mustBuild(s, 'aquarium', { f: 0, x: 100 });
+  mustBuild(s, 'nightPool', { f: 0, x: 160 });
+  mustBuild(s, 'housekeeping', { f: 1, x: 0 });
+  mustBuild(s, 'hotelSingle', { f: 2, x: 0 });
+  const U = s.scenarioDef.upkeep;
+  s.star = 3; assert.equal(s.scenarioUpkeep(), 0);
+  s.star = 4;
+  const at4 = U.types.aquarium + U.types.nightPool + U.base + U.perRoom * 1;
+  assert.equal(s.scenarioUpkeep(), at4);
+  assert.equal(s.upkeepOf(s.objAt(0, 100)), U.types.aquarium);
+  s.star = 5; assert.equal(s.scenarioUpkeep(), Math.round(U.types.aquarium * 1.5) + Math.round(U.types.nightPool * 1.5) + Math.round((U.base + U.perRoom) * 1.5));
+  // 1日の維持費に入る
+  s.star = 4;
+  const m0 = s.money;
+  stepTo(s, 1, 0);
+  assert.ok(s.yesterday.maintenance >= at4, `維持費 ${s.yesterday.maintenance}`);
+  assert.ok(m0 - s.money >= at4 - 1e6);
+  const f = new Tower({ seed: 231 }); smallTower(f, 2);
+  assert.equal(f.scenarioUpkeep(), 0);
+});
+
+test('§23 宿泊客の期待は★4 から上がる・★5 の30日平均の来訪者（月ごとの目標）・保存', () => {
+  const s = seaside19(232);
+  s.star = 3; const e3 = s.guestExpectation();
+  s.star = 4; const e4 = s.guestExpectation();
+  s.star = 5; const e5 = s.guestExpectation();
+  assert.deepEqual(e3, { plain4: 0.3, stress: 15, stressBad: 40, wait: 3 });
+  assert.ok(e5.plain4 > e4.plain4 && e4.plain4 > e3.plain4);
+  assert.ok(e5.stress < e4.stress && e5.wait < e4.wait && e5.stressBad < e4.stressBad);
+  // フリープレイの口コミは今まで通り（期待は変わらない）
+  const R = s.scenarioDef.stars[5];
+  assert.equal(s.visitors30Target(R), R.visitors30[7], '7月の目標');
+  while (s.date.month !== 1) s.dateOffset++;
+  assert.equal(s.visitors30Target(R), R.visitors30[1]);
+  assert.ok(R.visitors30[1] < R.visitors30[8], '冬は低め');
+  // 記録が30日に満たないうちは未達
+  s.visitHist = Array(29).fill(1e5);
+  const req = () => s.scenarioStarReqs(5).find((r) => /30日平均/.test(r.label));
+  assert.equal(req().done, false);
+  s.visitHist.push(1e5);
+  assert.equal(req().done, true);
+  s.visitHist = Array(30).fill(R.visitors30[1] - 1);
+  assert.equal(req().done, false);
+  // 直近3日の平均は今まで通り
+  s.visitHist = [...Array(27).fill(0), 300, 600, 900];
+  assert.equal(s.visitAvg(3), 600);
+  const r = new Tower(); r.restore(JSON.parse(JSON.stringify(s.serialize())));
+  assert.equal(r.visitHist.length, 30); assert.equal(r.visitAvg(30), s.visitAvg(30));
+});
+
+test('§23 同じ種類の目玉施設は2つ目から効き目が落ちる・冬は水族館などの客足も鈍る', () => {
+  const s = seaside19(233);
+  assert.equal(s.sameKindMul(0, 'aquarium'), 1);
+  assert.ok(Math.abs(s.sameKindMul(1, 'aquarium') - 1 / 1.5) < 1e-9);
+  assert.equal(s.sameKindMul(2, 'aquarium'), 0.5);
+  assert.equal(s.sameKindMul(1, 'umiNoIe'), 1, '海の家は並べても落ちない');
+  assert.equal(s.offSeasonMul(), 1, '7月');
+  while (s.date.month !== 1) s.dateOffset++;
+  assert.equal(s.offSeasonMul(), s.scenarioDef.offSeason.mul);
+  assert.ok(s.offSeasonMul() < 1);
+});
+
+test('§23 式: プロポーズ（★5）からひと月の準備、評判が★4.5に届かない週は延期', () => {
+  const s = new Tower({ seed: 234, scenario: 'seaside' });
+  s.money = 1e9; s.star = 5;
+  mustBuild(s, 'lobby', { f: 0, x: 0, x2: 60 });
+  for (let f = 1; f <= 29; f++) mustBuild(s, 'floor', { f, x: 0, x2: 60 });
+  mustBuild(s, 'elevator', { f: 0, f2: 29, x: 50 });
+  mustBuild(s, 'seaChapel', { f: 29, x: 0 });
+  mustBuild(s, 'hotelSingle', { f: 5, x: 0 });
+  const room = s.objAt(5, 0);
+  s.on('prompt', (p) => s.answer(p.id, 'ok'));
+  const msgs = []; s.on('message', (m) => msgs.push(m.text));
+  s.scn.story.star5 = 0;
+  // 準備中（28日）は式を挙げない
+  room.reviews = Array.from({ length: 12 }, () => ({ stars: 5, text: 'よかった', day: 0, name: '客' }));
+  assert.equal(s.weddingStart(false), false);
+  // 準備が終わっても、評判が低いと1週間延期
+  stepTo(s, 33, 0);
+  room.reviews = Array.from({ length: 12 }, () => ({ stars: 4, text: 'ふつう', day: s.day, name: '客' }));
+  while (!s.isWeekend()) stepTo(s, s.day + 1, 0);
+  const d0 = s.day;
+  assert.equal(s.weddingStart(false), false);
+  assert.ok(msgs.some((t) => /延期/.test(t)));
+  assert.equal(s.flags.weddingNext, d0 + 7);
+  // 評判が戻れば挙げられる
+  room.reviews = Array.from({ length: 12 }, () => ({ stars: 5, text: 'よかった', day: s.day, name: '客' }));
+  s.flags.weddingNext = 0;
+  assert.equal(s.weddingStart(false), true);
+});
+
+test('§23 物語: 屋外プール・コテージ・スカイラウンジの節目（1回だけ・ヒントあり）', () => {
+  const s = seaside19(235, 25);
+  for (let f = 1; f <= 25; f++) s.build('floor', { f, x: 60, x2: 120 });
+  const ev = []; s.on('scenario', (e) => ev.push(e));
+  mustBuild(s, 'nightPool', { f: 0, x: 200 });
+  mustBuild(s, 'cottage', { f: 0, x: 230 });
+  mustBuild(s, 'cottage', { f: 0, x: 246 });
+  mustBuild(s, 'skyLounge', { f: 22, x: 80 });
+  stepTo(s, 0, 23); stepTo(s, 1, 2);
+  for (const k of ['firstPool', 'firstCottage', 'firstLounge']) {
+    assert.ok(k in s.scn.story, k);
+    const lines = ev.filter((e) => e.beat === k);
+    assert.ok(lines.length >= 2 && lines.length <= 4 && lines.every((l) => l.speaker && l.text), k);
+    const o = s.scenarioDef.storyOrder.find((x) => x.key === k);
+    assert.ok(o && o.hint, k);
+  }
+  const n = ev.length;
+  stepTo(s, 2, 2);
+  assert.equal(ev.filter((e) => ['firstPool', 'firstCottage', 'firstLounge'].includes(e.beat)).length, ev.slice(0, n).filter((e) => ['firstPool', 'firstCottage', 'firstLounge'].includes(e.beat)).length, '1回だけ');
+  // 海辺の施設はどれも★の条件か物語に出てくる
+  const def = s.scenarioDef;
+  const inStars = new Set(Object.values(def.stars).flatMap((R) => [...(R.types || []), ...(R.anyOf || []).flatMap((a) => a.types), ...(R.counts || []).map((c) => c.type)]));
+  for (const t of Object.keys(TYPES).filter((t) => TYPES[t].scenario === 'seaside')) assert.ok(inStars.has(t), `${t} が★の条件にない`);
+});
+
+test('§23 終盤のバランス: 上手なプレイヤーは冬に★5・伝説、普通のプレイヤーはもっと後', () => {
+  const a = runSeasideLong('competent', 1, 300);
+  console.log(`    上手: ★4=${a.star4} ★5=${a.star5} 伝説=${a.legend} 120日以降の資金 最低$${a.cashMinK}k 苦しい日${a.tightDays}`);
+  assert.ok(a.star5 >= 150 && a.star5 <= 230, `★5 ${a.star5}`);
+  assert.ok(a.legend >= 180 && a.legend <= 260, `伝説 ${a.legend}`);
+  assert.ok(a.tightDays >= 1, '120日以降に資金の苦しい時期がある');
+  const b = runSeasideLong('average', 2, 300);
+  console.log(`    普通: ★4=${b.star4} ★5=${b.star5} 伝説=${b.legend}`);
+  assert.ok(b.legend === null || b.legend > a.legend + 30);
 });
 
 // ====================================================================

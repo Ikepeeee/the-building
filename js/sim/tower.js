@@ -1001,6 +1001,7 @@ export class Tower {
     for (let f = MIN_F; f <= MAX_F; f++) { const row = this.grid[f]; for (let x = 0; x < W; x++) if (row[x] !== 0) tiles++; }
     cost += tiles * SIM.FLOOR_MAINT;
     for (const o of this.byType.lobby) cost += o.w * SIM.LOBBY_MAINT;
+    if (this.scenarioDef) cost += this.scenarioUpkeep();
     if (cost) this.spend(cost);
     // 評価の集計と退去
     const left = [];
@@ -1024,9 +1025,10 @@ export class Tower {
       this.msg(`評価が悪いため ${names}${left.length > 4 ? ` ほか${left.length - 4}件` : ''} が退去しました`, 'bad', left[0].f, left[0].x + left[0].w / 2);
     }
     // 1日の来訪者（直近3日の平均）
+    // 直近30日を残す（★の条件は直近3日の平均と、★5 は直近30日の平均）
     this.visitHist.push(this.visitorsToday);
-    if (this.visitHist.length > 3) this.visitHist.shift();
-    this.visitorsPerDay = this.visitHist.reduce((a, b) => a + b, 0) / this.visitHist.length;
+    if (this.visitHist.length > 30) this.visitHist.shift();
+    this.visitorsPerDay = this.visitAvg(3);
     this.visitorsToday = 0;
     this.yesterday = { ...this.ledger, maintenance: cost };
     this.dailySummary(this.dayLog, cost);
@@ -1363,9 +1365,9 @@ export class Tower {
     this.star = Math.max(1, Math.min(5, num(d.star, 1) | 0));
     this.tower = !!d.tower;
     this.legend = !!d.legend;
-    if (Array.isArray(d.visitHist)) this.visitHist = d.visitHist.filter((v) => typeof v === 'number').slice(-3);
+    if (Array.isArray(d.visitHist)) this.visitHist = d.visitHist.filter((v) => typeof v === 'number').slice(-30);
     this.visitorsToday = num(d.visitorsToday, 0);
-    this.visitorsPerDay = this.visitHist.length ? this.visitHist.reduce((a, b) => a + b, 0) / this.visitHist.length : 0;
+    this.visitorsPerDay = this.visitAvg(3);
     if (d.ledger) this.ledger = { income: num(d.ledger.income, 0), expense: num(d.ledger.expense, 0) };
     this.yesterday = d.yesterday && typeof d.yesterday === 'object' ? { ...d.yesterday } : null;
     if (d.dayLog && typeof d.dayLog === 'object') for (const k in this.dayLog) this.dayLog[k] = num(d.dayLog[k], 0);
@@ -1611,6 +1613,12 @@ export class Tower {
       if (list && list.length) fl.push(f);
     }
     return fl;
+  }
+
+  // 直近 n 日の1日の来訪者の平均（記録が無ければ 0）
+  visitAvg(n) {
+    const l = this.visitHist.slice(-n);
+    return l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0;
   }
 
   // デバッグ・テスト用: 事件を強制発生

@@ -7,7 +7,7 @@ import { standFig, childFig, sitFig, groupFig } from './people.js';
 import { shell, chairR, chairL, plant, picture, lamp, bed, nightstand, hatFig, coatFig, FIG, INK } from './facilities.js';
 
 const ART = {}, SIGN = {};
-const FLIP = new Set(['office', 'condo', 'shop', 'fastfood', 'restaurant', 'hotelSingle', 'hotelTwin', 'hotelSuite', 'hotelFamily', 'umiNoIe', 'cottage']);
+const FLIP = new Set(['office', 'condo', 'shop', 'fastfood', 'restaurant', 'hotelSingle', 'hotelTwin', 'hotelSuite', 'hotelFamily', 'umiNoIe', 'cottage', 'bigOffice']);
 
 export function hasVariantArt(type) { return !!ART[type]; }
 
@@ -1059,4 +1059,52 @@ ART.cottage = (p, v, name, r) => {
     if (n >= 3) groupFig(p, name === 'wood' ? 88 : 104, fy - 1, 'family', FIG, 0);
     groupFig(p, name === 'wood' ? 100 : 116, fy - 1, n >= 3 ? 'family' : 'couple', FIG, 0);
   } else if (v.occ && n === 0 && !v.dirty) { p.box(name === 'wood' ? 84 : 66, fy - 5, 4, 5, '#b03838'); }
+};
+
+// ================= 大型オフィス（w40 = 320x24）: glass / finance / tech / trading =================
+// 左に受付、中央にデスクの島（オープンフロア）、右にガラス張りの会議室
+ART.bigOffice = (p, v, name, r) => {
+  const W = p.w;
+  if (!v.occ) { vacant(p, '#8e959c', '#575d66', 'FOR RENT'); return; }
+  const pal = {
+    glass: { wall: '#e8f0f2', floor: '#8a96a0', desk: '#f4f4f4', edge: '#9aa4ac', chair: '#2a2f38', mon: 'wide', acc: '#2ab0a0' },
+    finance: { wall: '#dcd4c4', floor: '#4a3a2e', desk: '#8a6a48', edge: '#5a4028', chair: '#5a1a14', mon: 'pc', acc: '#1a3a6a' },
+    tech: { wall: '#f2f0ea', floor: '#7a8a6a', desk: '#e8d8b0', edge: '#a08a60', chair: '#e05050', mon: 'rgb', acc: '#f07a30' },
+    trading: { wall: '#2e3a4e', floor: '#20283a', desk: '#5a6270', edge: '#3a4250', chair: '#101418', mon: 'triple', acc: '#40e070' },
+  }[name] || null;
+  const P = pal || { wall: '#e8f0f2', floor: '#8a96a0', desk: '#f4f4f4', edge: '#9aa4ac', chair: '#2a2f38', mon: 'wide', acc: '#2ab0a0' };
+  sh(r, p, P.wall, P.floor, {});
+  // 天井の照明ライン
+  for (let x = 6; x < W - 6; x += 20) p.r(x, 1, 10, 1, name === 'trading' ? '#6a7a9a' : '#ffffff');
+  // 受付
+  p.box(4, 13, 22, 8, P.acc); p.r(3, 12, 24, 1, '#ffffff');
+  p.box(6, 3, 18, 7, '#ffffff', P.acc); p.r(9, 5, 12, 3, P.acc);   // ロゴの板（図形だけ）
+  standFig(p, 12, 12, FIG, 1);
+  plant(p, 28, 20, 11);
+  // デスクの島（オープンフロア）
+  const base = { r, chair: P.chair, desk: P.desk, edge: P.edge, screen: v.night ? '#bfe6ff' : '#7ab8e8', mon: P.mon };
+  const clusters = [];
+  for (let sx = 36; sx + 20 < W - 64; sx += 22) clusters.push(deskCluster(p, sx, base));
+  // 変種ごとの壁の飾り
+  if (name === 'finance') { p.box(150, 3, 60, 7, '#0a1018'); let y = 7; for (let x = 151; x < 209; x++) { const ny = Math.max(4, Math.min(9, y + ((r() * 3) | 0) - 1)); p.p(x, ny, ny <= y ? '#40e070' : '#f04040'); y = ny; } }
+  else if (name === 'tech') { for (let i = 0; i < 5; i++) poster(p, 70 + i * 34, 2, 10, 7, r); p.disc(250, 18, 3, '#f08040'); }
+  else if (name === 'trading') { p.r(36, 2, W - 104, 6, '#0a0e16'); for (let x = 38; x < W - 70; x += 3) p.p(x, 3 + ((x * 7) % 4), ((x >> 2) & 1) ? '#40e070' : '#f04040'); }
+  else { p.r(36, 6, W - 104, 1, P.acc); }
+  // ガラスの会議室
+  const mx = W - 62;
+  p.r(mx, 3, 58, 18, name === 'trading' ? '#3a4a62' : '#dceef4');
+  p.g.save(); p.g.globalAlpha = 0.5; p.g.fillStyle = '#a8d8ec'; p.g.fillRect(mx, 3, 58, 18); p.g.restore(); p._fs = null;
+  p.r(mx, 3, 1, 18, '#8aa4b4'); p.r(mx + 57, 3, 1, 18, '#8aa4b4'); p.r(mx, 3, 58, 1, '#8aa4b4');
+  p.box(mx + 10, 6, 14, 6, '#ffffff'); p.r(mx + 12, 8, 10, 2, P.acc);
+  p.r(mx + 14, 15, 30, 1, '#7a5a3a'); p.r(mx + 16, 16, 1, 5, '#5a4028'); p.r(mx + 41, 16, 1, 5, '#5a4028');
+  const seats = officeSeats(clusters);
+  const n = v.n;
+  seatPeople(p, seats, Math.min(n, seats.length));
+  // 会議室の人（残り）
+  for (let i = 0; i < Math.min(Math.max(0, n - seats.length), 5); i++) sitFig(p, mx + 12 + i * 7, 16, FIG, i % 2);
+};
+SIGN.bigOffice = (p, v, name) => {
+  if (!v.occ) return;
+  const c = { glass: ['#2ab0a0', '#ffffff'], finance: ['#1a3a6a', '#f0d060'], tech: ['#f07a30', '#ffffff'], trading: ['#0a1018', '#40e070'] }[name] || ['#2ab0a0', '#ffffff'];
+  namePlate(p, 6, 3, 18, 7, c[0], c[1], (pp, x, y, w) => pp.r(x + 3, y + 3, w - 6, 1, c[1]));
 };

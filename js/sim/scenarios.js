@@ -36,8 +36,9 @@ export const SCENARIOS = [
     stars: {
       2: { visitors: 300, types: ['umiNoIe'] },
       3: { visitors: 800, types: ['security', 'onsen'], anyOf: [{ types: ['terraceCafe', 'beerGarden'], label: '屋外レストラン（テラスカフェかビアガーデン）' }] },
-      4: { visitors: 1500, types: ['aquarium'], counts: [{ type: 'hotelFamily', n: 10 }], vip: true },
-      5: { visitors: 2500, types: ['amusement'], review: 4.5 },
+      4: { visitors: 2000, types: ['aquarium', 'nightPool'], counts: [{ type: 'hotelFamily', n: 10 }], vip: true },
+      // ★5 の来訪者は30日平均。目標は月ごと（観光シーズンは高く、冬は低め）
+      5: { visitors30: { 1: 3300, 2: 3300, 3: 3500, 4: 4300, 5: 4300, 6: 4300, 7: 5500, 8: 5500, 9: 5500, 10: 5500, 11: 4800, 12: 4000 }, types: ['amusement', 'skyLounge'], counts: [{ type: 'cottage', n: 4, unit: '棟' }], review30: 4.5 },
       6: { types: ['seaChapel'], wedding: true },
     },
     // 季節だけ営業する店（月）
@@ -54,8 +55,21 @@ export const SCENARIOS = [
     festival: { months: [7, 8], weekday: 5, start: 19 * 60 + 30, minutes: 60, notice: 3, crowd: 1.5, sales: 1.3 },
     // 温泉があるとホテルのレビューが上がる（確率）
     onsenReview: 0.5,
-    // 結婚式（伝説のリゾート）: 土日の夕方、海のチャペルで
-    wedding: { venue: 'seaChapel', hour: 17, minutes: 60, ending: 'legend' },
+    // 結婚式（伝説のリゾート）: 土日の夕方、海のチャペルで。直近30日のレビューが review 未満なら1週間延期
+    // prepDays: プロポーズ（★5）から式までの準備の日数
+    wedding: { venue: 'seaChapel', hour: 17, minutes: 60, ending: 'legend', review: 4.5, postponeDays: 7, prepDays: 28 },
+    // リゾートの維持費（1日・1施設）。★4 からリゾートの基準（人手・設備）がかかり、★5 でさらに上がる（★ごとの倍率 byStar）
+    // base は浜の監視・清掃・宣伝（1日）、perRoom は客室1室ごとのサービス水準
+    upkeep: {
+      byStar: { 1: 0, 2: 0, 3: 0, 4: 1.0, 5: 1.5 }, base: 60000, perRoom: 1000,
+      types: { aquarium: 25000, nightPool: 5000, amusement: 25000, skyLounge: 15000, cottage: 2000, onsen: 8000, umiNoIe: 2000, terraceCafe: 2000, beerGarden: 2000, seaChapel: 20000, hotelSuite: 2000 },
+    },
+    // 同じ種類の目玉施設を重ねたときの効き目の落ち方（i 番目は 1/(1 + sameKind×i)）
+    sameKind: { drop: 0.5, types: ['aquarium', 'amusement', 'skyLounge', 'nightPool'] },
+    // オフシーズン（11〜3月）は、季節に関係ない目玉施設（水族館・遊園地・スカイラウンジ）の客足も鈍る
+    offSeason: { months: [11, 12, 1, 2, 3], mul: 0.9 },
+    // 宿泊客の期待は★とともに上がる（★3 から、★1つごとに）
+    expectations: { from: 4, plain4: 0.1, stress: 4, wait: 0.5 },
     deadlineDays: 120,
     gradeRule: [{ days: 60, grade: 3 }, { days: 90, grade: 2 }, { days: 120, grade: 1 }],
     fail: { money: -500000, days: 7 },
@@ -113,6 +127,18 @@ export const SCENARIOS = [
         { speaker: '航', text: '子どものころ、毎年ここで見てた。……今年は、渚さんと見られてよかった。' },
         { speaker: '渚', text: 'え？ 花火の音で聞こえなかった。もう一回言って？' },
       ] },
+      firstPool: { title: '屋外プールの監視台', lines: [
+        { speaker: '航', text: 'プールの監視台、浜よりずっと楽だね。……って言ったら、渚さんに怒られた。' },
+        { speaker: '渚', text: '夜はライトアップしてナイトプールになるんだって。お客さんにも勧めてみるね！' },
+      ] },
+      firstCottage: { title: '浜のコテージ', lines: [
+        { speaker: '民宿のおかみさん', text: '砂浜にコテージだなんて、うちの民宿も負けていられないわね。' },
+        { speaker: '渚', text: '波の音で眠れるって、家族連れに人気なんです。お掃除の手配、忘れないでくださいね。' },
+      ] },
+      firstLounge: { title: '雲の上のラウンジ', lines: [
+        { speaker: '渚', text: 'スカイラウンジから見ると、浜の灯りが星みたい。' },
+        { speaker: '航', text: '高いところは苦手だけど……ここは、悪くないね。' },
+      ] },
       firstAquarium: { title: '水族館の飼育員', lines: [
         { speaker: '航', text: '水族館の飼育員になりました。海の生き物のことなら、少しは詳しいので……。' },
         { speaker: '渚', text: 'ウミガメの前で、航くんがずっと楽しそうに説明してくれたの。\nあんなにしゃべる航くん、初めて見たかも。' },
@@ -131,7 +157,7 @@ export const SCENARIOS = [
         { speaker: '町長', text: 'それなら「海のチャペル」だ。ビルの30階より上に建ててくれないか。' },
       ] },
       chapelBuilt: { title: '海のチャペル', lines: [
-        { speaker: '民宿のおかみさん', text: 'なんてきれいなチャペル……。式は、次の土曜か日曜の夕方にしましょう。' },
+        { speaker: '民宿のおかみさん', text: 'なんてきれいなチャペル……。衣装と招待状の準備に、ひと月はかかるわね。\nプロポーズからひと月たったら、週末の夕方に式を挙げましょう。' },
         { speaker: '渚', text: '夕日の時間に、ロビーからみんなでチャペルへ上がるの。エレベーターが混まないといいな。' },
       ] },
       legend: { title: '伝説のリゾート', lines: [
@@ -165,11 +191,14 @@ export const SCENARIOS = [
       { key: 'typhoonSurvived', label: '台風の夜', hint: '台風を乗り越えると…？' },
       { key: 'fireworks', label: '花火大会', months: [7, 8], hint: '7〜8月の土曜の夜は花火大会。★3 になったら、浜で二人が…？' },
       { key: 'firstAquarium', label: '水族館', hint: '水族館を建てると、航に新しい仕事が' },
-      { key: 'star4', label: '★4', hint: '来訪者 1,500人・水族館・ファミリールーム10室・VIP の高評価で★4' },
+      { key: 'firstPool', label: '屋外プール', hint: '浜か屋上に屋外プールを建てると、航が監視台に…？（★4 の条件）' },
+      { key: 'firstCottage', label: 'コテージ', hint: '浜にコテージを建てると、おかみさんが…？（★5 には4棟）' },
+      { key: 'star4', label: '★4', hint: '来訪者 2,000人・水族館・屋外プール・ファミリールーム10室・VIP の高評価で★4' },
       { key: 'firstAmusement', label: '観覧車', hint: '遊園地を建てると、観覧車で…？' },
-      { key: 'star5', label: '★5', hint: '来訪者 2,500人・遊園地・レビュー★4.5で★5' },
+      { key: 'firstLounge', label: 'スカイラウンジ', hint: '20F以上にスカイラウンジを建てると、二人で夜景を…？（★5 の条件）' },
+      { key: 'star5', label: '★5', hint: '30日平均の来訪者（月ごとの目標。冬は3,300人）・遊園地・スカイラウンジ・コテージ4棟・直近30日のレビュー★4.5で★5。冬は客足が鈍り、維持費も重くなる' },
       { key: 'chapelBuilt', label: '海のチャペル', hint: '30F以上に海のチャペルを建てる' },
-      { key: 'legend', label: '結婚式', hint: '土日の夕方、ロビーからチャペルまで二人を無事に送り届ける' },
+      { key: 'legend', label: '結婚式', hint: 'プロポーズ（★5）からひと月の準備のあと、土日の夕方にロビーからチャペルまで二人を送り届ける。直近30日のレビューが★4.5を下回ると延期' },
     ],
   },
 ];

@@ -168,6 +168,8 @@ export const PanelMixin = {
     } else if (SIM.MAINT[o.type]) {
       stats.push(['維持費', `${fmtMoney(SIM.MAINT[o.type])}/日`]);
     }
+    // シナリオのリゾートの維持費（★4 から）
+    if (this.scenarioDef && this.upkeepOf(o) > 0) stats.push(['維持費（リゾート）', `${fmtMoney(this.upkeepOf(o))}/日`]);
     let reasons;
     if (this.hasEval(o) && (o.occupied || COMMERCE.has(o.type) || o.rs.n > 0)) {
       reasons = this.evalReasons(o);

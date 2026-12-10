@@ -1491,3 +1491,166 @@ DRAW.skyLounge = (p, v) => {
     if (k === 'c') { sitFig(p, x, 15, FIG, 1); sitFig(p, x + 5, 15, FIG, 0); } else standFig(p, x, fy - 1, FIG, i % 2, 0);
   }
 };
+
+// ================= ビジネス街（§22）の専用施設 =================
+// コワーキング（w16 = 128x24）
+DRAW.coworking = (p, v) => {
+  const W = p.w;
+  const fy = shell(p, '#eef0ea', '#a08a6a', {});
+  for (let x = 4; x < W; x += 30) { p.r(x, 2, 1, 4, '#444'); p.r(x - 2, 6, 5, 2, '#f0c860'); }
+  // コーヒーバー
+  p.box(4, 13, 24, 8, '#5a3a24'); p.r(3, 12, 26, 1, '#c8a070');
+  p.box(8, 7, 8, 5, '#c0c4c8'); p.r(10, 10, 2, 2, '#202020'); for (let i = 0; i < 3; i++) p.r(18 + i * 3, 10, 2, 2, '#ffffff');
+  if (v.open && v.n > 0) standFig(p, 20, 12, FIG, 0);
+  // 長い共有デスクとノートPC
+  p.r(34, 14, 56, 1, '#e8d8b8'); p.r(34, 15, 56, 1, '#a08a60'); p.r(36, 16, 1, 5, '#7a6a4a'); p.r(87, 16, 1, 5, '#7a6a4a');
+  for (let i = 0; i < 6; i++) { const x = 37 + i * 9; p.r(x, 12, 5, 2, '#c0c8d0'); p.r(x + 1, 11, 3, 1, v.night ? '#bfe6ff' : '#7ab8e8'); }
+  // 電話ボックス（ガラス）
+  for (const bx of [96, 110]) { p.box(bx, 4, 12, 17, '#dcecf4', '#6a8aa0'); p.r(bx + 2, 6, 8, 1, '#ffffff'); }
+  plant(p, 92, 20, 9);
+  const n = v.open ? v.n : 0;
+  const seats = [[38, 0], [47, 1], [56, 0], [65, 1], [74, 0], [83, 1]];
+  for (let i = 0; i < Math.min(n, seats.length); i++) sitFig(p, seats[i][0], 17, FIG, seats[i][1]);
+  if (n > 6) standFig(p, 101, 20, FIG, 1);
+  if (n > 7) standFig(p, 115, 20, FIG, 0);
+};
+
+// カンファレンスセンター（w40 h2 = 320x48）: 左に講堂（ステージ・スクリーン・ひな壇の客席）、右に展示ホール（ブース）
+DRAW.conference = (p, v) => {
+  const W = p.w, fy = p.h - 3;
+  shell(p, '#2a2e3a', '#3a3e4a', {});
+  const n = v.open ? v.n : 0;
+  // 講堂
+  p.r(1, 1, 190, fy - 1, '#1e2230');
+  p.box(120, 6, 64, 26, '#f4f4f4'); p.r(121, 7, 62, 24, v.open ? '#2a5ab0' : '#5a5e6a');
+  if (v.open) { p.r(126, 11, 30, 3, '#ffffff'); p.r(126, 16, 22, 2, '#c8dcf0'); p.r(160, 12, 18, 14, '#f0c040'); p.r(162, 20, 14, 6, '#40a060'); }
+  p.box(112, 34, 76, 11, '#5a3a2a'); p.r(113, 35, 74, 1, '#8a6040');
+  p.r(140, 28, 6, 6, '#3a3a3a'); if (v.open && n > 0) standFig(p, 132, 33, '#2a4a8a', 0);
+  // ひな壇の客席
+  let k = 0;
+  for (let t = 0; t < 5; t++) {
+    const x0 = 6 + t * 20, ty = fy - (4 - t) * 5;
+    p.r(x0, ty, 20, fy - ty, '#2a2e40'); p.r(x0, ty, 20, 1, '#4a5068');
+    for (let sx = x0 + 2; sx < x0 + 18; sx += 5) {
+      p.r(sx, ty - 6, 1, 5, '#7a2a3a'); p.r(sx, ty - 2, 4, 1, '#7a2a3a');
+      if (k++ < n * 0.6) sitFig(p, sx + 1, ty - 3, '#5a6080', 1);
+    }
+  }
+  p.r(192, 1, 3, fy - 1, '#0e1018');
+  // 展示ホール
+  p.r(195, 1, W - 196, fy - 1, '#e8eaee');
+  for (let x = 200; x < W - 6; x += 24) p.r(x, 2, 12, 1, '#ffffff');
+  const bc = ['#e05050', '#3a8ad0', '#40a060', '#f0a030', '#8a5ad0'];
+  for (let i = 0; i < 5; i++) {
+    const bx = 198 + i * 24;
+    p.box(bx, 18, 20, 4, bc[i]); p.r(bx, 22, 20, fy - 22, '#f4f4f4'); p.r(bx + 2, 30, 16, 1, '#c8c8c8');
+    p.r(bx + 1, 22, 1, fy - 22, '#c0c4c8'); p.r(bx + 18, 22, 1, fy - 22, '#c0c4c8');
+    p.box(bx + 4, 24, 12, 6, '#2a2f38'); p.r(bx + 5, 25, 10, 4, bc[(i + 2) % 5]);
+    p.box(bx + 4, 36, 12, 9, bc[i]);
+  }
+  const ex = Math.max(0, n - Math.floor(n * 0.6));
+  for (let i = 0; i < Math.min(ex, 9); i++) standFig(p, 200 + i * 13, fy - 1, FIG, i % 2, i % 2);
+};
+
+// 社員食堂（w24 = 192x24）
+DRAW.cafeteria = (p, v) => {
+  const W = p.w;
+  const fy = shell(p, '#f4efe2', '#c8b898', { base: '#d8ccb0' });
+  p.box(4, 2, 40, 8, '#2a3a2a'); for (let i = 0; i < 4; i++) { p.r(7 + i * 9, 4, 6, 2, ['#f0c040', '#e05030', '#70c050', '#f0e0c0'][i]); p.r(7 + i * 9, 7, 4, 1, '#c8c8c8'); }
+  // 配膳カウンターとトレー
+  if (v.open && v.n > 0) { hatFig(p, 12, 19, '#ffffff', 1); hatFig(p, 26, 19, '#ffffff', 1); }
+  p.box(4, 13, 50, 8, '#c0c4c8'); p.r(3, 12, 52, 1, '#8a9098'); p.r(4, 11, 50, 1, '#e8ecef');
+  for (let i = 0; i < 6; i++) p.r(8 + i * 8, 10, 5, 1, ['#e07040', '#f0d060', '#70b050'][i % 3]);
+  p.box(56, 15, 8, 6, '#9aa0a8'); for (let i = 0; i < 4; i++) p.r(57, 14 - i, 6, 1, '#e8b070');
+  // 長いテーブル
+  const tables = [70, 116];
+  for (const x of tables) { p.r(x, 14, 40, 1, '#e8d8b8'); p.r(x, 15, 40, 1, '#a08a60'); p.r(x + 2, 16, 1, 5, '#7a6a4a'); p.r(x + 37, 16, 1, 5, '#7a6a4a'); for (let i = 0; i < 5; i++) p.r(x + 3 + i * 8, 13, 4, 1, '#f4f4f4'); }
+  const n = v.open ? v.n : 0;
+  let k = 0;
+  for (const x of tables) for (let i = 0; i < 5; i++) { if (k++ < n) sitFig(p, x + 2 + i * 8, 17, FIG, i % 2); }
+  for (let i = 0; i < Math.min(Math.max(0, n - 10), 4); i++) standFig(p, 30 + i * 6, fy - 1, FIG, 1, i % 2);   // 行列
+  plant(p, W - 8, 20, 9);
+};
+
+// 託児所（w16 = 128x24）
+DRAW.daycare = (p, v) => {
+  const W = p.w;
+  const fy = shell(p, '#fff0c8', '#e8a070', {});
+  for (let x = 1; x < W - 1; x += 8) p.r(x, 1, 4, 20, '#fff6dc');
+  // 壁の絵と飾り
+  const cs = ['#e05050', '#f0c030', '#40b0e0', '#60c060', '#e080d0'];
+  for (let i = 0; i < 6; i++) { p.box(4 + i * 12, 3, 9, 6, '#ffffff'); p.disc(8 + i * 12, 6, 1, cs[i % 5]); }
+  for (let x = 2; x < W - 2; x++) if (x % 6 < 3) p.p(x, 11 + ((x / 6) & 1), cs[(x / 6 | 0) % 5]);
+  // 昼寝マットとおもちゃ
+  for (let i = 0; i < 3; i++) { const x = 80 + i * 14; p.r(x, 19, 12, 2, cs[(i + 1) % 5]); p.r(x, 18, 3, 1, '#ffffff'); }
+  p.box(6, 16, 6, 5, '#e05050'); p.box(8, 13, 6, 4, '#40b0e0'); p.disc(20, 18, 2, '#f0c030'); p.r(26, 15, 8, 6, '#60c060'); p.r(28, 13, 4, 2, '#60c060');
+  const n = v.n;
+  // 職員
+  if (n > 0) coatFig(p, 44, fy - 1, '#f080b0', 1);
+  if (n > 6) coatFig(p, 66, fy - 1, '#80c0f0', 0);
+  // 子ども（遊ぶ子と寝ている子）
+  const kids = [[38, 'k'], [52, 'k'], [58, 'k'], [72, 'k'], [84, 's'], [98, 's'], [112, 's'], [30, 'k'], [62, 'k'], [120, 'k']];
+  for (let i = 0; i < Math.min(Math.max(0, n - 1), kids.length); i++) {
+    const [x, k] = kids[i];
+    if (k === 's') { p.r(x + 4, 17, 2, 2, FIG); p.r(x + 6, 18, 5, 1, cs[i % 5]); } else childFig(p, x, fy - 1, FIG, i % 2);
+  }
+};
+
+// フィットネスジム（w24 = 192x24）
+DRAW.gym = (p, v) => {
+  const W = p.w;
+  const fy = shell(p, '#e4e8ec', '#4a4e56', {});
+  for (let x = 6; x < W; x += 24) p.r(x, 1, 12, 1, '#ffffff');
+  // トレッドミル
+  const tm = [6, 24, 42];
+  for (const x of tm) { p.r(x, 18, 14, 3, '#2a2a2e'); p.r(x + 1, 18, 12, 1, '#5a5a62'); p.r(x + 12, 11, 2, 7, '#3a3a42'); p.box(x + 10, 9, 5, 3, '#2a2f38'); p.p(x + 11, 10, '#40e070'); }
+  // ウエイトのラック
+  p.box(62, 6, 30, 15, '#c8ccd0'); for (const y of [9, 14, 19]) { p.r(63, y, 28, 1, '#8a8e94'); for (let i = 0; i < 6; i++) p.r(65 + i * 4, y - 2, 3, 2, '#2a2a2e'); }
+  p.r(96, 15, 14, 1, '#5a5a62'); p.r(95, 13, 2, 5, '#2a2a2e'); p.r(109, 13, 2, 5, '#2a2a2e');
+  // スタジオ（鏡とクラス）
+  p.r(118, 2, W - 120, 18, '#cfe0ec'); for (let x = 120; x < W - 2; x += 18) p.r(x, 2, 1, 18, '#ffffff');
+  p.r(118, 20, W - 120, 1, '#c8a070');
+  const n = v.open ? v.n : 0;
+  let k = 0;
+  for (const x of tm) { if (k++ < n) { const f = ((x / 6) & 1); standFig(p, x + 4, 17, FIG, 1, f); } }
+  if (k++ < n) standFig(p, 100, fy - 1, FIG, 0, 0);
+  // クラス（腕を上げた人の列）
+  for (let i = 0; i < Math.min(Math.max(0, n - 4), 8); i++) { const x = 124 + i * 8; standFig(p, x, fy - 1, FIG, 0, i % 2); p.p(x, fy - 9, FIG); p.p(x + 2, fy - 9, FIG); }
+  if (n > 4) coatFig(p, W - 12, fy - 1, '#f05080', 0);
+};
+
+// 本社フロア（w60 h2 = 480x48）: 吹き抜けの大ロビー（アート・受付）、役員フロア、ガラスの役員会議室
+DRAW.headquarters = (p, v) => {
+  const W = p.w, fy = p.h - 3;
+  shell(p, '#f2f0ea', '#3a3430', {});
+  // 吹き抜けのロビー（左）
+  p.r(1, 1, 200, fy - 1, '#ece6da');
+  for (let x = 20; x < 200; x += 44) { p.r(x, 1, 6, fy - 1, '#f8f4ec'); p.r(x, 1, 1, fy - 1, '#d8d0c0'); p.r(x + 5, 1, 1, fy - 1, '#c8c0b0'); }
+  for (let x = 2; x < 199; x++) p.p(x, fy - 1, ((x >> 2) & 1) ? '#d8d0c0' : '#f8f4ec');
+  // 大きなアート（抽象）
+  p.box(54, 8, 40, 22, '#1a1a1a'); p.r(55, 9, 38, 20, '#e8e0d0'); p.disc(68, 18, 6, '#d04030'); p.r(76, 12, 14, 4, '#2a5ab0'); p.r(60, 24, 30, 2, '#e0b030');
+  // 受付と社章の壁（図形だけ）
+  p.box(110, 34, 50, 11, '#2a2a2e'); p.r(110, 33, 50, 1, '#c8a040');
+  p.box(118, 6, 34, 16, '#1a2a3a'); p.disc(135, 14, 5, '#c8a040'); p.disc(135, 14, 3, '#1a2a3a'); p.r(134, 8, 2, 12, '#c8a040');
+  if (v.n > 0) { standFig(p, 128, 33, FIG, 1); standFig(p, 142, 33, FIG, 0); }
+  plant(p, 8, 44, 14); plant(p, 186, 44, 14);
+  // 中二階（役員フロア）と仕切り
+  p.r(202, 1, 3, fy - 1, '#2a2a2e');
+  p.r(205, 22, W - 206, 2, '#3a3430'); p.r(205, 21, W - 206, 1, '#c8a040');
+  // 上の階: 役員室（木の机・本棚・街の眺め）
+  p.r(205, 1, W - 206, 20, '#e8e0d0');
+  p.r(208, 3, 120, 12, v.night ? '#0e1838' : '#9ad0f0');
+  for (let i = 0; i < 12; i++) { const bx = 210 + i * 10, bh = 4 + ((i * 7) % 8); p.r(bx, 15 - bh, 7, bh, v.night ? '#1a2440' : '#7a8aa0'); if (v.night) p.p(bx + 2, 15 - bh + 2, '#ffe080'); }
+  for (let x = 208; x < 328; x += 20) p.r(x, 3, 1, 12, '#c8c0b0');
+  p.r(340, 13, 40, 2, '#6a4024'); p.r(342, 15, 1, 5, '#4a2a14'); p.r(377, 15, 1, 5, '#4a2a14');
+  sitFig(p, 360, 17, FIG, 0); p.box(388, 4, 40, 16, '#8a5a34'); for (const y of [9, 14]) p.r(389, y, 38, 1, '#5a3a1a');
+  for (let i = 0; i < 9; i++) p.r(390 + i * 4, 5 + (i % 2) * 5, 3, 4, ['#7a2a1a', '#1a3a2a', '#2a2a4a', '#c8a040'][i % 4]);
+  // 下の階: ガラスの役員会議室（長いテーブル）
+  p.r(210, 26, W - 216, fy - 26, '#dceef4');
+  p.g.save(); p.g.globalAlpha = 0.4; p.g.fillStyle = '#a8d8ec'; p.g.fillRect(210, 26, W - 216, fy - 26); p.g.restore(); p._fs = null;
+  p.r(210, 26, W - 216, 1, '#8aa4b4');
+  p.r(250, 38, 180, 2, '#4a2a14'); p.r(252, 40, 2, fy - 40, '#3a1a0a'); p.r(426, 40, 2, fy - 40, '#3a1a0a');
+  p.box(440, 28, 30, 14, '#1a1a1a'); p.r(441, 29, 28, 12, v.open ? '#2a5ab0' : '#3a3e4a');
+  const n = v.n;
+  for (let i = 0; i < Math.min(Math.max(0, n - 2), 12); i++) sitFig(p, 256 + i * 14, 38, FIG, i % 2);
+};

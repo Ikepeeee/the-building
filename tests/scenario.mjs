@@ -108,6 +108,58 @@ export class SeasidePlayer extends AutoPlayer {
     }
   }
 
+  // 終盤の投資: 浜の2つ目の遊園地・プール、マンションの階を水族館やスカイラウンジに建て替える。
+  // 上手なプレイヤーは資金に少し余裕があれば、普通のプレイヤーはかなり貯まってから
+  lateGame() {
+    const s = this.s, avg = this.skill === 'average';
+    // ★4〜★5 の間だけ。★5 の来訪者（30日平均）に届いていれば、それ以上は足さない（維持費が増えるだけ）
+    if (s.star !== 4) return;
+    const R = s.scenarioDef.stars[5];
+    if (R.visitors30 && s.visitAvg(30) >= s.visitors30Target(R) * 1.05) return;
+    // 上手なプレイヤーは収支も見る: 昨日が赤字なら様子を見る
+    const y = s.yesterday;
+    if (!avg && y && y.income - (y.maintenance || 0) < 0) return;
+    // ★5 に要る施設（遊園地・スカイラウンジ・コテージ4棟）がそろうまでは、ほかに使わない
+    if (!s.byType.amusement.length || !s.byType.skyLounge.length || s.byType.cottage.length < 4) return;
+    const spare = avg ? 6000000 : 300000;
+    const can = (t) => this.money() > TYPES[t].cost + spare;
+    const B = this.beachX;
+    if (s.byType.amusement.length === 1 && can('amusement')) { this.beach('amusement', 374); return; }
+    // マンションだけの階（2フロア続き）を水族館に
+    if (s.byType.aquarium.length < (avg ? 3 : 10) && can('aquarium')) {
+      for (let f = 4; f < Math.min(this.top, 40); f++) {
+        if (this.condoOnly(f) && this.condoOnly(f + 1)) {
+          for (const g of [f, f + 1]) for (const o of [...(s.byFloor.get(g) || [])]) if (o.type === 'condo') s.act(o, 'remove');
+          if (s.build('aquarium', { f, x: 60 }).ok) { this.place('shop', f, this.segs[0]); this.log.push(`d${s.day} ${f + 1}F aquarium(renovate)`); return; }
+        }
+      }
+    }
+    // 高い階のマンションをスカイラウンジに
+    if (s.byType.skyLounge.length < (avg ? 3 : 8) && can('skyLounge')) {
+      for (let f = this.top; f >= 30; f--) {
+        if (!this.condoOnly(f) || s.byType.skyLounge.some((o) => Math.abs(o.f - f) < 5)) continue;
+        for (const o of [...(s.byFloor.get(f) || [])]) if (o.type === 'condo' && o.x >= 60 && o.x < 90) s.act(o, 'remove');
+        if (s.build('skyLounge', { f, x: 60 }).ok) return;
+      }
+    }
+    if (s.byType.nightPool.length === 1 && s.byType.amusement.length >= 2 && can('nightPool')) this.beach('nightPool', 422);
+  }
+  // ★5 のあと: 維持費で赤字が続くなら、重ねすぎた水族館・スカイラウンジ（後から建てたもの）を減らす
+  trim() {
+    const s = this.s, y = s.yesterday;
+    if (s.star < 5 || this.skill === 'average' || !y) return;
+    if (y.income - (y.maintenance || 0) >= 0) return;
+    let n = 0;
+    for (const t of ['skyLounge', 'aquarium', 'skyLounge', 'aquarium']) {
+      const extra = s.byType[t].filter((o) => o.f >= 2).sort((a, b) => b.id - a.id);
+      if (extra.length > 1) { s.act(extra[0], 'remove'); this.log.push(`d${s.day} trim ${t}`); if (++n >= 2) return; }
+    }
+  }
+  condoOnly(f) {
+    const l = this.s.byFloor.get(f) || [];
+    return l.length > 0 && l.every((o) => o.type === 'condo');
+  }
+
   act() {
     // 上手なプレイヤーは、上へ伸ばす前に浜の施設へお金を回す
     if (this.skill !== 'average') this.beachFacilities();
@@ -127,6 +179,18 @@ export class SeasidePlayer extends AutoPlayer {
     const e0 = s.transportAt(1, this.shaftX[0][0]);
     if (e0 && e0.hi < Math.min(this.top, 29) && this.money() > 100000) this.reach(this.top);
     if (this.skill === 'average') this.beachFacilities();
+    const avg = this.skill === 'average';
+    // ★4 から: 人を呼ぶ施設を足していく（維持費とのかね合い）
+    this.lateGame();
+    this.trim();
+    // ★5: 30F以上に海のチャペル（伝説のリゾート）
+    if (s.star >= 5 && !s.byType.seaChapel.length && this.top >= 28 && this.money() > TYPES.seaChapel.cost + (avg ? 800000 : 300000)) {
+      const f = this.top + 1;
+      if (s.build('floor', { f, x: this.X0, x2: this.X1 }).ok || s.cell(f, this.X0) !== 0) {
+        this.top = f; this.reach(f);
+        if (s.build('seaChapel', { f, x: 60 }).ok) this.log.push(`d${s.day} ${f + 1}F chapel`);
+      }
+    }
     // ★2 で警備室（台風と★3 の条件）
     if (s.star >= 2 && !s.byType.security.length && this.money() > 200000) {
       for (let f = 2; f <= this.top; f++) if (s.build('security', { f, x: 74 }).ok || s.build('security', { f, x: 98 }).ok) break;
@@ -157,7 +221,48 @@ export function runSeaside(kind, seed, days = 130) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// クリアのあとも続けて、★4・★5・伝説（チャペルの結婚式）までの日数と、終盤の資金を測る
+export function runSeasideLong(kind, seed, days = 365) {
+  const s = new Tower({ seed, scenario: 'seaside', construction: true });
+  s.on('prompt', (p) => s.answer(p.id, p.kind === 'bomb' ? 'refuse' : p.choices[p.choices.length - 1].value));
+  const ap = new SeasidePlayer(s, kind);
+  ap.setup();
+  const at = { clear: null, star4: null, star5: null, chapel: null, legend: null };
+  const cash = [];
+  let weddings = 0;
+  s.on('eventStart', (e) => { if (e.kind === 'wedding') weddings++; });
+  for (let d = 0; d < days && at.legend === null; d++) {
+    stepTo(s, d + 1, 1);
+    ap.act();
+    const day = d + 1;
+    if (at.clear === null && s.scenario.state === 'cleared') at.clear = s.scenario.clearDay - s.scenario.startDay;
+    if (at.star4 === null && s.star >= 4) at.star4 = day;
+    if (at.star5 === null && s.star >= 5) at.star5 = day;
+    if (at.chapel === null && s.byType.seaChapel.length) at.chapel = day;
+    if (at.legend === null && s.legend) at.legend = day;
+    if (day > 120) cash.push(s.money);
+  }
+  const sorted = cash.slice().sort((a, b) => a - b);
+  const k = (v) => Math.round(v / 1000);
+  // 「資金が効いている」日: 手元が $50万 未満（次の施設が買えない）
+  const tight = cash.filter((m) => m < 500000).length;
+  return {
+    kind, seed, ...at, weddings, sim: s,
+    cashMinK: sorted.length ? k(sorted[0]) : null, cashMedK: sorted.length ? k(sorted[sorted.length >> 1]) : null,
+    tightDays: tight, lateDays: cash.length,
+    built: ['nightPool', 'skyLounge', 'cottage', 'umiNoIe', 'onsen', 'aquarium', 'amusement', 'terraceCafe', 'beerGarden', 'hotelFamily', 'hotelSuite', 'hotelSingle', 'hotelTwin', 'seaChapel'].filter((t) => s.byType[t].length),
+  };
+}
+
+if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === 'long') {
+  for (const k of (process.argv[5] || 'competent,average').split(',')) {
+    for (const seed of (process.argv[3] || '1,2,3').split(',').map(Number)) {
+      const r = runSeasideLong(k, seed, +(process.argv[4] || 365));
+      console.log(`${k} seed${seed}: クリア${r.clear ?? '-'} ★4=${r.star4 ?? '-'} ★5=${r.star5 ?? '-'} チャペル=${r.chapel ?? '-'} 伝説=${r.legend ?? '-'} 式${r.weddings}回 ` +
+        `120日以降の資金 最低$${r.cashMinK}k 中央$${r.cashMedK}k 苦しい日${r.tightDays}/${r.lateDays} 建てた: ${r.built.join(',')}`);
+    }
+  }
+} else if (import.meta.url === `file://${process.argv[1]}`) {
   for (const k of ['competent', 'average']) {
     for (const seed of [1, 2, 3]) {
       const r = runSeaside(k, seed);
