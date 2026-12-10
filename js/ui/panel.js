@@ -95,6 +95,7 @@ export class Panel {
     let d;
     try { d = this.app.sim.describe(o); } catch (e) { console.error(e); d = null; }
     if (!d) { this.close(); return; }
+    d = seasonClosed(this.app.sim, o, d);
     const unreachable = !!o.unreachable;
     // 工事中（describe が書いていなければ UI で出す）
     const sim = this.app.sim;
@@ -286,4 +287,18 @@ export class Panel {
     this.sig = '';
     this.refresh();
   }
+}
+
+/** 季節営業の店（海の家など）がシーズン外なら「準備中」ではなく「冬季休業（7〜9月営業）」と出す */
+function seasonClosed(sim, o, d) {
+  const om = sim && sim.scenarioDef && sim.scenarioDef.openMonths && sim.scenarioDef.openMonths[o.type];
+  const m = sim && sim.date && sim.date.month;
+  if (!Array.isArray(om) || !om.length || !m || om.includes(m)) return d;
+  const lo = Math.min(...om), hi = Math.max(...om);
+  const months = hi - lo + 1 === om.length ? `${lo}〜${hi}月` : om.map((v) => `${v}月`).join('・');
+  const label = `冬季休業（${months}営業）`;
+  const out = { ...d };
+  if (typeof out.subtitle === 'string') out.subtitle = out.subtitle.includes('準備中') ? out.subtitle.replace('準備中', label) : out.subtitle.replace('営業中', label);
+  if (Array.isArray(out.stats)) out.stats = out.stats.map((r) => (Array.isArray(r) && r[0] === '営業時間' ? ['営業時間', `${months}（${r[1]}）・今は休業中`] : r));
+  return out;
 }

@@ -10,6 +10,13 @@ const OFFICE = {
   trading: ['丸紅屋', '海星貿易', '五洋トレーディング', '東亜物流', '富士通商'],
 };
 const OFFICE_FORM = ['株式会社', '（株）', '', '', '合同会社'];
+// 大型オフィス（ビジネス街）。VARIANTS.bigOffice: glass / finance / tech / trading
+const BIG_OFFICE = {
+  glass: ['グローバル・ブリッジ', 'ユニオンワークス', 'セントラル・パートナーズ', 'みらい総研'],
+  finance: ['東邦フィナンシャル', '日本橋キャピタル', 'あおぞら証券 本店営業部', 'ミナト生命'],
+  tech: ['クラウドライン', 'ネクサス・テクノロジーズ', 'ハヤブサ・ソフト', 'アストロデータ'],
+  trading: ['大洋商事', '東西物産', '五星トレーディング', '日の丸商会'],
+};
 const SURNAME = ['佐藤', '鈴木', '高橋', '田中', '伊藤', '渡辺', '山本', '中村', '小林', '加藤', '吉田', '山田', '佐々木', '山口', '松本', '井上', '木村', '林', '清水', '森'];
 const HOTEL = {
   classic: ['グランドホテル', 'ホテル・エンパイア', 'ロイヤルイン'],
@@ -28,6 +35,13 @@ const BY_TYPE = {
   aquarium: ['海辺の水族館', 'アクアパーク うみかぜ', 'なぎさ水族館'],
   nightPool: ['ナイトプール ルナ', 'プール&テラス 夏空', 'ブルーラグーン'],
   skyLounge: ['スカイラウンジ 星空', '展望ラウンジ ほらいずん', 'ラウンジ 天の川'],
+  // ビジネス街
+  coworking: ['コワーキング ハチドリ', 'シェアオフィス えき前', 'ワークラウンジ 灯'],
+  conference: ['駅前コンベンションホール', 'みなとカンファレンスセンター', 'ビジネスフォーラム館'],
+  cafeteria: ['社員食堂 まんぷく', 'ビストロ食堂 よつば', 'みなと食堂'],
+  daycare: ['ほいくえん ひだまり', 'キッズルーム ぽかぽか', 'こども園 そらまめ'],
+  gym: ['フィットネス ライズ', 'ジム&スパ アクティブ', 'ワークアウト 駅前'],
+  headquarters: ['オルビス・グローバル 日本本社', 'ノーザンスター 本社', 'アトラス・インダストリーズ 本社'],
 };
 const COTTAGE = {
   wood: ['木のコテージ こもれび', 'ログハウス 潮騒', 'コテージ 松林'],
@@ -72,6 +86,7 @@ export function pickBrand(type, variant, rng) {
     const form = pick(OFFICE_FORM, rng);
     return form === '（株）' ? `${name}（株）` : `${form}${name}`;
   }
+  if (type === 'bigOffice') return pick(BIG_OFFICE[variant] || BIG_OFFICE.glass, rng);
   if (type === 'condo') return `${pick(SURNAME, rng)}家`;
   if (type === 'cottage') return pick(COTTAGE[variant] || COTTAGE.wood, rng);
   if (type.startsWith('hotel')) return pick(HOTEL[variant] || HOTEL.classic, rng);

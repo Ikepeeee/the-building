@@ -1,6 +1,7 @@
 // 「次にやること」チェックリスト（オンボーディング）。sim の状態から自動でチェックが付く。
 import { SAVE_KEY } from '../sim/constants.js';
 import { storage } from './save.js';
+import { nextLabelOf } from './hud.js';
 
 const KEY = SAVE_KEY + '.guide';
 
@@ -89,7 +90,7 @@ export class Guide {
     let prog = null;
     try { prog = sim.starProgress(); } catch { prog = null; }
     if (prog && prog.next != null && Array.isArray(prog.reqs)) {
-      const name = typeof prog.next === 'number' ? `★${prog.next}` : String(prog.next);
+      const name = nextLabelOf(sim, prog.next);
       const reqs = prog.reqs.map((r) => ({ label: r.label, done: !!r.done, sub: true }));
       // 基本がそろったら一度だけ自動でたたむ（建設の邪魔にならないように）
       if (basicsDone && !this.autoCollapsed) { this.autoCollapsed = true; this.collapsed = true; this.persist(); queueMicrotask(() => this.apply()); }

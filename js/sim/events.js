@@ -2,7 +2,7 @@
 // 爆破予告、火災、ゴキブリ、苦情、VIP、結婚式、警備員とメイドの派遣。
 import { DAY, W, STAR_POP, TYPES, floorName, fmtMoney } from './constants.js';
 
-import { FI, HOTEL, TENANT, SIM, burnable } from './rules.js';
+import { FI, HOTEL, TENANT, SIM, burnable, isOfficeType } from './rules.js';
 import { clamp } from './util.js';
 import { GOAL_METRICS } from './scenarios.js';
 
@@ -54,7 +54,8 @@ export const EventsMixin = {
       const t = d * DAY + (8 + this.rand(12)) * 60;
       F.fireAt = t;
       this.at(t, () => { if (F.fireAt === t) this.startFire(); });
-      F.nextFire = d + 21 + Math.floor(this.rand(14));
+      const FD = this.scenarioDef && this.scenarioDef.fire;
+      F.nextFire = d + (FD ? FD.gap[0] + Math.floor(this.rand(FD.gap[1])) : 21 + Math.floor(this.rand(14)));
     }
   },
 
@@ -226,12 +227,15 @@ export const EventsMixin = {
     this.goHome(p);
   },
 
+  // 出動できる警備室の数（壊れておらず、ロビーから行ける）
+  securityReady() { return this.byType.security.filter((o) => !o.destroyed && !o.dead && this.entranceDist(o.f, o.x + o.w / 2) < Infinity).length; },
+
   // ================= テロリストの爆破予告 =================
   startBombThreat() {
     this.flags.bombAt = null;
     if (this.bomb || this.hasPending('bomb') || !this.facs.length) return false;
     const ransom = clamp(Math.round((this.pop * 200) / 50000) * 50000, 100000, 1000000);
-    const n = this.byType.security.length;
+    const n = this.securityReady();
     this.sound('alarm');
     this.ask('bomb', 'テロリストの爆破予告',
       `「ビルに爆弾を仕掛けた。身代金 ${fmtMoney(ransom)} を払え。」\n拒否すると、3時間後に爆弾が爆発します。` +
@@ -265,7 +269,7 @@ export const EventsMixin = {
     }
     this.bomb = { f, x, deadline: this.time + SIM.BOMB_TIME, searched: new Set(), found: false, assigned: new Set(), floors: this.builtFloors() };
     if (!this.bomb.floors.includes(f)) this.bomb.floors.push(f);
-    const n = this.byType.security.length;
+    const n = this.securityReady();
     this.msg(`爆弾が仕掛けられました！ 3時間以内に見つけないと爆発します${n ? '。警備員が捜索を始めます' : '（警備室がありません）'}`, 'event');
     this.eventStart('bomb', '爆弾が仕掛けられました', `3時間以内に見つけないと爆発します。${n ? '警備員が捜索を始めます' : '警備室がないため、捜索できません'}`, { view: 'building' });
     this.sound('alarm');
@@ -313,7 +317,7 @@ export const EventsMixin = {
     this.flags.fireAt = null;
     this.fire = { start: this.time, nextSpread: this.time + 10, heli: null, burning: new Set(), burned: 0, saved: 0, f: o.f, x: o.x + o.w / 2 };
     this.ignite(o);
-    const n = this.byType.security.length;
+    const n = this.securityReady();
     this.msg(`${floorName(o.f)}の${TYPES[o.type].name}で火災が発生しました！`, 'event', o.f, o.x + o.w / 2);
     this.eventStart('fire', '火災が発生しました', `${floorName(o.f)}の${TYPES[o.type].name}で火災が発生しました`, { f: o.f, x: o.x + o.w / 2 });
     this.sound('fire');
@@ -410,9 +414,18 @@ export const EventsMixin = {
       if (o.burnt >= 1) {
         F.burning.delete(o);
         o.burning = false;
-        F.burned++;
         this.effect('smoke', o.f, o.x + o.w / 2, 60);
-        this.destroyObj(o, 'fire');
+        const FD = this.scenarioDef && this.scenarioDef.fire;
+        if (FD && o.w * o.h >= FD.area) {
+          // 大きな施設は焼け落ちず、修理で済む（焼け跡は毎日少しずつ直る）
+          const c = Math.round((TYPES[o.type].cost || 0) * FD.repair);
+          this.spend(c);
+          F.damaged = (F.damaged || 0) + 1; F.repair = (F.repair || 0) + c;
+          o.burnt = 0.9; o.fireSafeUntil = this.time + 240;
+        } else {
+          F.burned++;
+          this.destroyObj(o, 'fire');
+        }
         this.updateFires();
       }
     }
@@ -439,6 +452,7 @@ export const EventsMixin = {
       let m = text || '火災は鎮火しました';
       if (F.saved) m += `。警備員が${F.saved}件を消火`;
       if (F.burned) m += `。火災で施設${F.burned}件が焼失しました`;
+      if (F.damaged) m += `。${F.damaged}件が焼け、修理費 ${fmtMoney(F.repair)} がかかりました`;
       this.msg(m, F.burned ? 'bad' : 'good', F.f, F.x);
       this.sound('ding');
     }
@@ -502,12 +516,12 @@ export const EventsMixin = {
   // ================= 苦情 =================
   complaintCause(o) {
     const fl = floorName(o.f);
-    const who = o.type === 'condo' ? `${fl}の住人` : o.type === 'office' ? `${fl}のオフィス` : `${fl}の宿泊客`;
+    const who = o.type === 'condo' ? `${fl}の住人` : isOfficeType(o.type) ? `${fl}のオフィス` : `${fl}の宿泊客`;
     let line = null;
     // いちばん大きな原因を言う: ゴキブリ → 移動のストレス → 騒音 → ごみ
     const bad = this.evalLevel(o) === 'bad';
     if (o.infested) line = 'ゴキブリが出た！ なんとかして！';
-    else if (bad && o.cWait >= o.cStair && o.cWait > 1) line = o.type === 'office' ? 'エレベーターが遅すぎて仕事にならない！' : 'エレベーターが遅すぎる！';
+    else if (bad && o.cWait >= o.cStair && o.cWait > 1) line = isOfficeType(o.type) ? 'エレベーターが遅すぎて仕事にならない！' : 'エレベーターが遅すぎる！';
     else if (bad && o.cStair > 1) line = '階段ばかりで疲れる！';
     else if (o.noisy) line = o.type === 'condo' ? '近くの店がうるさくて眠れない！' : '騒がしくて休めない！';
     else if (o.garbageBad) line = 'ごみが溜まっていて臭う！';
@@ -629,8 +643,10 @@ export const EventsMixin = {
   // ================= 結婚式 =================
   weddingStart(force) {
     if (this.wedding) return false;
-    if (!force && (this.tower || this.star < 5 || !this.isWeekend() || this.day < this.flags.weddingNext)) return false;
     const wd = this.scenarioDef && this.scenarioDef.wedding;
+    // 結婚式は土日、本社の移転式典（ビジネス街）は平日
+    const dayOk = wd && wd.weekday ? !this.isWeekend() : this.isWeekend();
+    if (!force && (this.tower || this.star < 5 || !dayOk || this.day < this.flags.weddingNext)) return false;
     const venue = wd ? wd.venue : 'cathedral', vname = TYPES[venue].name;
     const cath = (this.byType[venue] || [])[0];
     if (!cath) return false;
@@ -644,6 +660,12 @@ export const EventsMixin = {
     }
     // 伝説のリゾートの式は、プロポーズ（★5）からの準備の日数がたってから
     if (!force && wd && wd.prepDays && this.scn && this.scn.story && typeof this.scn.story.star5 === 'number' && this.day < this.scn.story.star5 + wd.prepDays) return false;
+    // 雨・台風の日は翌日に延期
+    if (!force && wd && wd.weather && this.weather) {
+      this.flags.weddingNext = this.day + 1;
+      this.msg(`${this.weather.kind === 'typhoon' ? '台風' : '雨'}のため、結婚式は明日に延期になりました`, 'bad', cath.f, cath.x + cath.w / 2);
+      return false;
+    }
     // 評判が落ちている週は延期（直近30日のレビュー）
     if (!force && wd && wd.review) {
       const rv = GOAL_METRICS.hotelReview30(this);
@@ -655,6 +677,7 @@ export const EventsMixin = {
     }
     const span = wd ? wd.minutes : 180;
     const w = { deadline: force ? this.time + span : this.day * DAY + (wd ? wd.hour * 60 + wd.minutes : 14 * 60), people: [], arrived: 0, worst: 0, done: false, cath, legend: !!(wd && wd.ending === 'legend') };
+    if (wd && wd.ending === 'landmark') return this.ceremonyStart(w, wd, ent, force);
     this.wedding = w;
     const endH = Math.floor((w.deadline % DAY) / 60);
     this.ask('wedding', `${vname}で結婚式`,
@@ -682,10 +705,48 @@ export const EventsMixin = {
     return true;
   },
 
+  // ---- 本社の移転式典（ビジネス街）: 社長と随行員がロビーから本社フロアへ。全員が疲れずに着けば成功 ----
+  ceremonyStart(w, wd, ent, force) {
+    const hq = w.cath;
+    w.landmark = true;
+    w.need = wd.people || 8;
+    this.wedding = w;
+    const endH = Math.floor((w.deadline % DAY) / 60), endM = String(w.deadline % 60).padStart(2, '0');
+    this.ask('wedding', '本社の移転式典',
+      `世界的企業の社長と随行員${w.need - 1}人が、ロビーから${floorName(hq.f)}の本社フロアへ向かいます。\n${endH}:${endM}までに、全員が疲れずに到着できれば式典は成功です。`,
+      [{ label: 'OK', value: 'ok' }]);
+    this.sound('fanfare');
+    this.effect('ribbon', hq.f, hq.x + hq.w / 2, w.deadline - this.time + 90);
+    this.eventStart('ceremony', '本社の移転式典が始まります', `社長と随行員がロビーから${floorName(hq.f)}の本社フロアへ向かいます`, { f: hq.f, x: hq.x + hq.w / 2 });
+    for (let i = 0; i < w.need; i++) {
+      const p = this.newPerson(i === 0 ? 'vip' : 'weddingGuest', hq);
+      if (i === 0) Object.assign(p, { name: 'エレナ・ハート', age: 54, job: '世界的企業の社長' });
+      w.people.push(p);
+      this.later(i * 0.5, () => {
+        if (hq.dead) return;
+        this.spawnAt(p, ent, this.doorAim(ent, hq.f, hq.x + hq.w / 2));
+        if (!this.startTrip(p, hq.f, this.spotIn(hq), (pp) => this.weddingArrive(pp, w))) this.leave(p);
+      });
+    }
+    this.at(w.deadline, () => { if (!w.done) this.weddingEnd(w, false, `${endH}:${endM}までに全員が到着できませんでした`); });
+    return true;
+  },
+
   weddingArrive(p, w) {
     const cath = p.home;
     if (!cath || cath.dead) return;
     this.settle(p, cath);
+    if (w.landmark) {
+      if (w.done) return;
+      w.arrived++;
+      w.worst = Math.max(w.worst, p.stress);
+      const lim = (this.scenarioDef.wedding && this.scenarioDef.wedding.stress) || 60;
+      if (w.arrived === w.need) {
+        if (w.worst < lim && this.time <= w.deadline) this.weddingEnd(w, true);
+        else this.weddingEnd(w, false, '社長たちが移動で疲れ果ててしまいました');
+      }
+      return;
+    }
     if (w.done || (p.kind !== 'bride' && p.kind !== 'groom')) return;
     w.arrived++;
     w.worst = Math.max(w.worst, p.stress);
@@ -704,7 +765,14 @@ export const EventsMixin = {
       this.effect('fireworks', c.f + 1, c.x + c.w / 2, 180);
       this.sound('bells');
       this.sound('fanfare');
-      if (w.legend) {
+      if (w.landmark) {
+        // ビジネス街の TOWER: 「街のランドマーク」
+        this.landmark = true;
+        this.effect('ribbon', c.f, c.x + c.w / 2, 90);
+        this.msg('本社の移転式典が無事に終わりました！ このビルは「街のランドマーク」になりました！', 'star', c.f, c.x + c.w / 2);
+        this.storyOnce('landmark');
+        this.emit('tower', { kind: 'landmark', scenario: this.scenario ? this.scenario.id : null });
+      } else if (w.legend) {
         // 海辺版の TOWER: 「伝説のリゾート」
         this.legend = true;
         this.msg('海のチャペルで夕日の結婚式が挙げられました！ この浜は「伝説のリゾート」になりました！', 'star', c.f, c.x + c.w / 2);
@@ -716,7 +784,8 @@ export const EventsMixin = {
       }
     } else {
       this.flags.weddingNext = this.day - this.weekday + 7;
-      this.msg(`結婚式は失敗しました（${reason}）。来週もう一度挙げられます`, 'bad', c.f, c.x + c.w / 2);
+      if (w.landmark) this.msg(`移転式典は延期になりました（${reason}）。来週の月曜にもう一度行います`, 'bad', c.f, c.x + c.w / 2);
+      else this.msg(`結婚式は失敗しました（${reason}）。来週もう一度挙げられます`, 'bad', c.f, c.x + c.w / 2);
     }
     this.later(ok ? 90 : 20, () => {
       for (const p of w.people) this.leaveBuilding(p);

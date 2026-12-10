@@ -4,6 +4,7 @@
 //                 ＋ 120日目標のまとめ ＋ 物語の次の節目のヒント（scenarioProgress().nextBeat）
 import { SAVE_KEY, WEEK } from '../sim/constants.js';
 import { storage } from './save.js';
+import { nextLabelOf } from './hud.js';
 
 const KEY = SAVE_KEY + '.goals';
 const fmt = (v, target, digits) => {
@@ -32,6 +33,25 @@ export function basicsChecklist(sim) {
     if (wait > 8 * o.cars.length) crowded++;
   }
   const star = sim.star | 0;
+  if (sim.scenario && sim.scenario.id === 'downtown') {
+    // ビジネス街: オフィスと通勤ラッシュ、福利厚生が中心
+    const can = (t) => typeof sim.canBuildType !== 'function' || !!(sim.canBuildType(t) || {}).ok;
+    const maxCars = Math.max(0, ...[...sim.objs.values()].filter((o) => o.cars).map((o) => o.cars.length));
+    return [
+      { label: '1Fにロビーを置く', done: has('lobby') },
+      { label: '2F より上にフロアを伸ばす', done: upper },
+      { label: 'エレベーターで階をつなぐ', done: has('elevator', 'express', 'stairs', 'escalator') },
+      { label: 'オフィスか大型オフィスを建てる', done: has('office', 'bigOffice') },
+      { label: '朝のラッシュに備えてエレベーターのカゴを増やす', done: crowded === 0 && maxCars >= 2, when: has('office', 'bigOffice') },
+      { label: '地下にごみ・リサイクルセンター', done: has('garbage') },
+      { label: '警備室', done: has('security'), when: star >= 2 },
+      { label: '社員食堂（昼のラッシュを吸収）', done: has('cafeteria'), when: star >= 2 && can('cafeteria') },
+      { label: '託児所（子育て中の社員のため）', done: has('daycare'), when: star >= 3 && can('daycare') },
+      { label: 'フィットネスジム', done: has('gym'), when: star >= 3 && can('gym') },
+      { label: 'カンファレンスセンター', done: has('conference'), when: star >= 3 && can('conference') },
+      { label: '地下鉄駅（通勤客と来訪者の入口）', done: has('metro'), when: can('metro') },
+    ].filter((it) => it.when !== false);
+  }
   return [
     { label: '1Fにロビーを置く', done: has('lobby') },
     { label: '2F より上にフロアを伸ばす', done: upper },
@@ -46,6 +66,23 @@ export function basicsChecklist(sim) {
   ].filter((it) => it.when !== false);
 }
 
+/** ビジネス街の福利厚生のヒント（託児所が足りない・ジム・社員食堂） */
+function businessTips(sim) {
+  const out = [];
+  const star = sim.star | 0;
+  let workers = 0;
+  for (const o of sim.objs.values()) if ((o.type === 'office' || o.type === 'bigOffice') && o.occupied && !o.destroyed) workers += o.type === 'bigOffice' ? 24 : 6;
+  const daycares = countType(sim, 'daycare');
+  // 子育て中の社員はおよそ2割、託児所の定員は1室20人
+  const need = sim.daycareNeed != null ? sim.daycareNeed : Math.round(workers * 0.2);
+  const capa = sim.daycareCapacity != null ? sim.daycareCapacity : daycares * 20;
+  if (star >= 3 && need > capa) out.push(`👶 託児所が足りません（子育て中の社員 約${need}人／定員 ${capa}人）。足りないと職場の評価が下がり、退去の原因に`);
+  if (star >= 2 && !countType(sim, 'cafeteria')) out.push('🍱 社員食堂: 昼のラッシュを吸収して、外の店へのエレベーター混雑が減ります。使った人の職場の評価も上がります');
+  if (star >= 3 && !countType(sim, 'gym')) out.push('🏋 フィットネスジム: 始業前と終業後に使われ、働く人のストレスが下がります');
+  if (countType(sim, 'cafeteria') && countType(sim, 'daycare') && countType(sim, 'gym')) out.push('✨ 福利厚生がそろうと、オフィスの賃料と入居率が上がります');
+  return out;
+}
+
 /** 花火大会の予定と、新しい施設のヒント（海辺） */
 export function facilityTips(sim) {
   const out = [];
@@ -56,6 +93,7 @@ export function facilityTips(sim) {
     const wd = WEEK[(day % 7 + 7) % 7];
     out.push(`🎆 ${d <= 0 ? '今日' : d === 1 ? '明日' : `${d}日後（${wd}曜）`}の夜は花火大会。屋外施設やスカイラウンジがあると、見物の客が増えます`);
   }
+  if (sim.scenario && sim.scenario.id === 'downtown') return out.concat(businessTips(sim)).slice(0, 2);
   if (!sim.scenario || sim.scenario.id !== 'seaside') return out;
   const has = (t) => countType(sim, t) > 0;
   const star = sim.star | 0;
@@ -196,7 +234,7 @@ export class Goals {
     for (const t of tips) { const b = document.createElement('div'); b.className = 'g-beat g-tip'; b.textContent = t; todo.append(b); }
     // (b) 次の★で足りないもの
     if (star && Array.isArray(star.reqs) && star.next != null) {
-      const name = typeof star.next === 'number' ? `★${star.next}` : String(star.next);
+      const name = nextLabelOf(sim, star.next);
       section(`${name} まであと`, star.reqs.map((r) => ({ label: r.label, done: !!r.done })), { hideDone: true });
     }
     // (a) 基本の手順（未完了を先に、最大5件）

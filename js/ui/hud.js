@@ -1,6 +1,34 @@
 // 上部 HUD（★・資金・人口・日付と時刻・速度・ミュート・メニュー）
 import { WEEK, fmtMoney } from '../sim/constants.js';
 import { UI_SPEEDS } from './speeds.js';
+import { upkeepBreakdown } from './upkeep.js';
+
+/** 最高ランクの称号（フリープレイ TOWER／海辺 LEGEND／ビジネス街 LANDMARK）。sim が titleText を持てばそれ */
+export function topTitleOf(sim) {
+  if (!sim) return '';
+  const scn = sim.scenario && sim.scenario.id;
+  const done = !!(sim.tower || sim.legend || sim.landmark);
+  if (!done) return '';
+  if (sim.titleText) return sim.titleText;
+  if (scn === 'downtown') return 'LANDMARK';
+  if (scn) return 'LEGEND';
+  return 'TOWER';
+}
+
+/** starProgress().next の表示名: 数字は ★n、最終目標はシナリオごとの名前（海辺 LEGEND・ビジネス街 LANDMARK・フリープレイ TOWER） */
+export function nextLabelOf(sim, next) {
+  if (next == null) return null;
+  if (typeof next === 'number') return `★${next}`;
+  const scn = sim && sim.scenario && sim.scenario.id;
+  if (!scn) return String(next);
+  if (next === 'TOWER') return scn === 'downtown' ? 'LANDMARK' : 'LEGEND';
+  return String(next);
+}
+/** 最終目標の日本語名 */
+export function finalNameOf(sim, next) {
+  const l = nextLabelOf(sim, next);
+  return { LEGEND: '伝説のリゾート', LANDMARK: '街のランドマーク', TOWER: 'TOWER' }[l] || l;
+}
 
 export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 export const isStandalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
@@ -47,7 +75,7 @@ export class Hud {
     if (!sim) return;
     const star = Math.max(1, Math.min(5, sim.star | 0));
     // 最高ランクの称号: フリープレイは TOWER、海辺は LEGEND（sim が titleText を持てばそれ）
-    const topTitle = sim.legend || (sim.scenario && sim.tower) ? (sim.titleText || 'LEGEND') : sim.tower ? 'TOWER' : '';
+    const topTitle = topTitleOf(sim);
     const starHtml = topTitle || '★'.repeat(star) + `<span class="dim">${'★'.repeat(5 - star)}</span>`;
     this.set('stars', this.el.stars, starHtml, 'innerHTML');
     this.el.star.classList.toggle('is-tower', !!topTitle);
@@ -56,14 +84,30 @@ export class Hud {
     this.el.money.classList.toggle('neg', sim.money < 0);
     const lg = sim.ledger || { income: 0, expense: 0 };
     const net = (lg.income || 0) - (lg.expense || 0);
-    this.set('net', this.el.net, `今日 ${net >= 0 ? '+' : ''}${fmtMoney(net)}`);
     this.el.net.className = 'hud-sub ' + (net >= 0 ? 'pos' : 'neg');
+    // 今夜（0時）の維持費の見込み（建物が変わったか、数秒ごとに計算し直す）
+    const now = performance.now();
+    const usig = `${sim.revision}|${sim.star}|${sim.day}`;
+    if (usig !== this.upSig || now - (this.upAt || 0) > 3000) {
+      this.upSig = usig; this.upAt = now;
+      let up = null;
+      try { up = upkeepBreakdown(sim); } catch (e) { up = null; }
+      const tip = up && up.total ? `今夜の維持費 ${fmtMoney(up.total)}\n` + up.rows.concat(up.scn ? up.scn.rows : []).map((r) => `・${r.label} ${fmtMoney(r.v)}`).join('\n') + '\n（クリックで詳細）' : 'クリックで財務';
+      if (this.el.moneyBtn.title !== tip) this.el.moneyBtn.title = tip;
+      this.upTotal = up ? up.total : 0;
+    }
+    // シナリオ（リゾートの維持費がある）では今日の収支の横に今夜の維持費
+    this.set('net', this.el.net, `今日 ${net >= 0 ? '+' : ''}${fmtMoney(net)}${this.upTotal && sim.scenarioDef && sim.scenarioDef.upkeep ? `・今夜 -${fmtMoney(this.upTotal)}` : ''}`);
     this.set('pop', this.el.pop, (sim.pop | 0).toLocaleString('en-US'));
     const wd = WEEK[((sim.weekday ?? sim.day % 7) + 7) % 7] || '';
     // 月日（sim.date: フリープレイは 4/1、海辺は 7/1 始まり）と経過日数
     const dt = sim.date;
     const dateText = dt && dt.month ? `${dt.month}月${dt.day}日・` : '';
-    this.set('day', this.el.day, `${dateText}${(sim.day | 0) + 1}日目`);
+    // ビジネス街: 四半期の景気（好況／普通／不況）
+    const eco = sim.economy;
+    const ecoTxt = eco && eco.state ? ` ${{ boom: '📈好況', good: '📈好況', normal: '普通', bust: '📉不況', bad: '📉不況', recession: '📉不況' }[eco.state] || eco.state}` : '';
+    this.set('day', this.el.day, `${dateText}${(sim.day | 0) + 1}日目${ecoTxt}`);
+    this.el.day.title = eco ? `${eco.quarter ? `第${eco.quarter}四半期の` : ''}景気:${ecoTxt}` : '';
     const hh = String(sim.hour | 0).padStart(2, '0'), mm = String(sim.minute | 0).padStart(2, '0');
     const w = sim.weather;
     // 天気があれば天気、なければ季節のマーク

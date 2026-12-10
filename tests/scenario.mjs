@@ -27,9 +27,10 @@ export class SeasidePlayer extends AutoPlayer {
   roomPlan(f) {
     const s = this.s, sp = this.special;
     if (!sp.hk && f >= 2) return 'service';
+    // 上手なプレイヤーは、★3 の条件のスーパー銭湯を先に、★3 になったら水族館を最優先（いちばん人を呼ぶ）
     // ファミリールーム（★2 から、★4 の条件は10室）
     if (s.star >= 2 && s.byType.hotelFamily.length < 10 && this.money() > (this.skill === 'average' ? 800000 : 500000)) return 'family';
-    if (s.hotels.length < 48 && f % 2 === 1 && ((sp.hotelFloors || 0) < 4 || s.hotels.length < 44)) return 'hotel';
+    { const rooms = s.hotels.filter((o) => o.type !== 'cottage').length; if (rooms < 62 && f % 2 === 1 && ((sp.hotelFloors || 0) < 5 || rooms < 56)) return 'hotel'; }
     if (!sp.onsen && s.star >= 2 && this.money() > (this.skill === 'average' ? 900000 : 500000)) return 'onsen';
     const avg = this.skill === 'average';
     if (!sp.aquarium && s.star >= 3 && this.money() > (avg ? 2700000 : 1500000)) return 'aquarium';
@@ -48,6 +49,7 @@ export class SeasidePlayer extends AutoPlayer {
 
   buildFloor(f) {
     const s = this.s;
+    if (f > 1 && this.roomPlan(f) === 'wait') return false;
     if (f === 1) {
       // 2F: 浜から来る観光客向けのショップと飲食
       if (!s.build('floor', { f, x: this.X0, x2: this.X1 }).ok && s.cell(f, this.X0) === 0) return false;
@@ -124,9 +126,9 @@ export class SeasidePlayer extends AutoPlayer {
     const spare = avg ? 6000000 : 300000;
     const can = (t) => this.money() > TYPES[t].cost + spare;
     const B = this.beachX;
-    if (s.byType.amusement.length === 1 && can('amusement')) { this.beach('amusement', 374); return; }
+    if (!avg && s.byType.amusement.length === 1 && can('amusement')) { this.beach('amusement', 374); return; }
     // マンションだけの階（2フロア続き）を水族館に
-    if (s.byType.aquarium.length < (avg ? 3 : 10) && can('aquarium')) {
+    if (s.byType.aquarium.length < (avg ? 2 : 4) && can('aquarium')) {
       for (let f = 4; f < Math.min(this.top, 40); f++) {
         if (this.condoOnly(f) && this.condoOnly(f + 1)) {
           for (const g of [f, f + 1]) for (const o of [...(s.byFloor.get(g) || [])]) if (o.type === 'condo') s.act(o, 'remove');
@@ -135,7 +137,7 @@ export class SeasidePlayer extends AutoPlayer {
       }
     }
     // 高い階のマンションをスカイラウンジに
-    if (s.byType.skyLounge.length < (avg ? 3 : 8) && can('skyLounge')) {
+    if (s.byType.skyLounge.length < (avg ? 1 : 4) && can('skyLounge')) {
       for (let f = this.top; f >= 30; f--) {
         if (!this.condoOnly(f) || s.byType.skyLounge.some((o) => Math.abs(o.f - f) < 5)) continue;
         for (const o of [...(s.byFloor.get(f) || [])]) if (o.type === 'condo' && o.x >= 60 && o.x < 90) s.act(o, 'remove');
@@ -229,7 +231,7 @@ export function runSeasideLong(kind, seed, days = 365) {
   ap.setup();
   const at = { clear: null, star4: null, star5: null, chapel: null, legend: null };
   const cash = [];
-  let weddings = 0;
+  let weddings = 0, tightAll = 0;
   s.on('eventStart', (e) => { if (e.kind === 'wedding') weddings++; });
   for (let d = 0; d < days && at.legend === null; d++) {
     stepTo(s, d + 1, 1);
@@ -241,6 +243,7 @@ export function runSeasideLong(kind, seed, days = 365) {
     if (at.chapel === null && s.byType.seaChapel.length) at.chapel = day;
     if (at.legend === null && s.legend) at.legend = day;
     if (day > 120) cash.push(s.money);
+    if (s.money < 300000) tightAll++;
   }
   const sorted = cash.slice().sort((a, b) => a - b);
   const k = (v) => Math.round(v / 1000);
@@ -249,7 +252,7 @@ export function runSeasideLong(kind, seed, days = 365) {
   return {
     kind, seed, ...at, weddings, sim: s,
     cashMinK: sorted.length ? k(sorted[0]) : null, cashMedK: sorted.length ? k(sorted[sorted.length >> 1]) : null,
-    tightDays: tight, lateDays: cash.length,
+    tightDays: tight, lateDays: cash.length, tightAll,
     built: ['nightPool', 'skyLounge', 'cottage', 'umiNoIe', 'onsen', 'aquarium', 'amusement', 'terraceCafe', 'beerGarden', 'hotelFamily', 'hotelSuite', 'hotelSingle', 'hotelTwin', 'seaChapel'].filter((t) => s.byType[t].length),
   };
 }
@@ -259,7 +262,7 @@ if (import.meta.url === `file://${process.argv[1]}` && process.argv[2] === 'long
     for (const seed of (process.argv[3] || '1,2,3').split(',').map(Number)) {
       const r = runSeasideLong(k, seed, +(process.argv[4] || 365));
       console.log(`${k} seed${seed}: クリア${r.clear ?? '-'} ★4=${r.star4 ?? '-'} ★5=${r.star5 ?? '-'} チャペル=${r.chapel ?? '-'} 伝説=${r.legend ?? '-'} 式${r.weddings}回 ` +
-        `120日以降の資金 最低$${r.cashMinK}k 中央$${r.cashMedK}k 苦しい日${r.tightDays}/${r.lateDays} 建てた: ${r.built.join(',')}`);
+        `120日以降の資金 最低$${r.cashMinK}k 中央$${r.cashMedK}k 苦しい日${r.tightDays}/${r.lateDays}（全期間で $30万未満 ${r.tightAll}日） 建てた: ${r.built.join(',')}`);
     }
   }
 } else if (import.meta.url === `file://${process.argv[1]}`) {

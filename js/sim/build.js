@@ -380,6 +380,7 @@ export const BuildMixin = {
     for (let r = 0; r < h; r++) for (let xi = x; xi < x + w; xi++) this.grid[f + r][xi] = o.id;
     if (COMMERCE.has(type) || HOTEL.has(type)) this.rollVariant(o);
     else if (VARIANTS[type]) { o.variant = Math.floor(this.rand(VARIANTS[type].length)); o.brand = ''; }
+    else if (type === 'daycare' || type === 'headquarters') o.brand = pickTypeBrand(type, this.rng);
     if (STAFF_KIND[type]) this.createStaff(o);
     this.reindex();
     return o;

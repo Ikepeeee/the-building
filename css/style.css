@@ -944,3 +944,10 @@ html.standalone, html.standalone body { background: #0d1030; }
 .modal .go-see { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px; border: 2px dashed var(--lo); background: #fff8e4; font-size: 13px; font-weight: 700; cursor: pointer; }
 .modal .go-see input { width: 20px; height: 20px; }
 .modal .es-q { font-weight: 800; font-size: 15px; }
+.ending.landmark { background: linear-gradient(#0a1030, #2a3a6b 45%, #6a7ab0 70%, #c0c8d8 82%, #3a3a48 84%); }
+.t-scn.theme-business { background: linear-gradient(#cfdcf0, #f4f6fa 55%, #d8dce4); }
+
+/* 財務: 今夜の維持費の内訳 */
+.stats.upkeep th { font-weight: normal; }
+.stats.upkeep tr.sub-h th, .stats.upkeep tr.sub-h td { font-weight: bold; border-top: 1px solid rgba(0,0,0,.25); }
+.stats.upkeep tr.sub th, .stats.upkeep tr.sub td { font-size: .92em; opacity: .85; }

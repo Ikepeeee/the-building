@@ -46,7 +46,7 @@ export const PeopleMixin = {
     const age = (a, b) => a + Math.floor(rng() * (b - a + 1));
     switch (p.kind) {
       case 'worker': {
-        const v = home && TYPES.office && home.variant !== undefined ? ['standard', 'it', 'law', 'design', 'bank', 'publisher', 'game', 'trading'][home.variant] : 'standard';
+        const v = home && home.type === 'office' && home.variant !== undefined ? ['standard', 'it', 'law', 'design', 'bank', 'publisher', 'game', 'trading'][home.variant] : home && home.type === 'bigOffice' ? ['standard', 'bank', 'it', 'trading'][home.variant | 0] : 'standard';
         p.age = age(22, 62); p.job = `${home && home.brand ? home.brand : 'オフィス'}の${pick(TITLE[v] || TITLE.standard)}`;
         break;
       }
@@ -83,7 +83,7 @@ export const PeopleMixin = {
   todayPlan(p) {
     const wk = this.day % 7 < 5;
     switch (p.kind) {
-      case 'worker': return wk ? '7〜9時に出社、昼は外食、17〜19時に退社' : '今日はお休み';
+      case 'worker': return !wk ? '今日はお休み' : p.needsDaycare ? (p.daycare ? '朝に託児所へ子どもを預けて出社、夕方に迎えに寄って退社' : '子育て中（託児所に空きがない）') : this.scenarioDef && this.scenarioDef.commute ? '8〜9時半に出社、昼は社員食堂か外食、17時半〜19時に退社' : '7〜9時に出社、昼は外食、17〜19時に退社';
       case 'resident': return wk && p.age >= 6 && p.job !== '年金生活' && p.job !== '主婦・主夫' ? '朝に出かけて夕方に帰宅' : '家で過ごし、買い物や外食へ';
       case 'guest': return '夕方にチェックイン、翌朝7〜10時にチェックアウト';
       case 'visitor': return '買い物や食事のあと帰宅';
@@ -127,7 +127,7 @@ export const PeopleMixin = {
     const M = SIM.MEDICAL, wk = this.day % 7 < 5, b = this.day * DAY;
     for (const o of this.facs) {
       if (!o.occupied || !o.members.length) continue;
-      if (o.type === 'office' ? !wk : !(o.type === 'condo' || HOTEL.has(o.type))) continue;
+      if (o.type === 'office' || o.type === 'bigOffice' ? !wk : !(o.type === 'condo' || HOTEL.has(o.type))) continue;
       const pr = M.daily * (1 + Math.min(2, this.evalScore(o) / 30));
       for (const p of o.members) {
         if (this.r() >= pr) continue;

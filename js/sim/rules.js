@@ -11,7 +11,7 @@ export const ELEV = new Set(['elevator', 'express']);
 // 宿泊施設（予約・清掃・レビュー・ゴキブリ）。コテージも含むが、ホテルの「客室」数には数えない
 export const HOTEL = new Set(['hotelSingle', 'hotelTwin', 'hotelSuite', 'hotelFamily', 'cottage']);
 export const isHotelRoom = (o) => o.type !== 'cottage';
-export const COMMERCE = new Set(['fastfood', 'restaurant', 'shop', 'cinema', 'partyHall', 'umiNoIe', 'onsen', 'aquarium', 'terraceCafe', 'beerGarden', 'amusement', 'nightPool', 'skyLounge']);
+export const COMMERCE = new Set(['fastfood', 'restaurant', 'shop', 'cinema', 'partyHall', 'umiNoIe', 'onsen', 'aquarium', 'terraceCafe', 'beerGarden', 'amusement', 'nightPool', 'skyLounge', 'coworking', 'conference', 'cafeteria', 'gym']);
 // シナリオ専用の集客施設（その利用者も「来訪者」に数える）
 export const RESORT = new Set(['umiNoIe', 'onsen', 'aquarium', 'amusement', 'nightPool', 'skyLounge']);
 // 花火大会の観覧に向く施設
@@ -26,7 +26,12 @@ export const PARTY_MIX = {
   skyLounge: [0.25, 0.6, 0.15], cottage: [0, 0.45, 0.55],
   nightPoolDay: [0.15, 0.2, 0.65], nightPoolNight: [0.1, 0.8, 0.1],
 };
-export const TENANT = new Set(['office', 'condo']);
+export const TENANT = new Set(['office', 'condo', 'bigOffice']);
+// オフィス（ワーカーが通勤する入居区画）。大型オフィスはビジネス街の専用
+export const OFFICES = ['office', 'bigOffice'];
+export const isOfficeType = (t) => t === 'office' || t === 'bigOffice';
+// ビジネス街の福利厚生
+export const WELFARE = ['cafeteria', 'daycare', 'gym'];
 export const TRANSIENT = new Set(['visitor', 'vip', 'bride', 'groom', 'weddingGuest']);
 export const STAFF_KIND = { security: 'guard', housekeeping: 'maid' };
 
@@ -66,6 +71,9 @@ export const SIM = {
   CAR_MAINT: { elevator: 1000, express: 2000 },
   FLOOR_MAINT: 5,       // 構造のあるマス1つにつき/日
   LOBBY_MAINT: 20,      // ロビー1マスにつき/日（フロア分に上乗せ）
+  DAYCARE_PENALTY: 15,  // 子育て中の社員を託児所が受け入れられないオフィスの評価の悪化（ビジネス街）
+  CAFETERIA_BONUS: 4,   // 社員食堂で昼食をとった人がいるオフィスの評価の改善
+  BIG_OFFICE_STRICT: 1.3, // 大型オフィスの評価の厳しさ（ストレスの倍率）
   TENANCY: { office: 0.7, condo: 0.45 }, // 空き区画に入居が決まる確率（6時。14時はその半分）
   BAD_COOLDOWN: 3 * 1440, // 悪評で退去した区画に次の入居者が付くまで（分）
   BUYBACK: 1.0,         // マンションの住人が退去したときの買い戻し（販売価格に対する割合）
@@ -92,11 +100,11 @@ export const SIM = {
 };
 
 // 商業施設: 滞在時間 [最小, 幅]、来客率、1時間あたりの上限
-export const STAY = { fastfood: [20, 25], restaurant: [40, 40], shop: [20, 30], cinema: [110, 20], partyHall: [120, 30], umiNoIe: [30, 40], onsen: [60, 60], aquarium: [70, 50], terraceCafe: [30, 30], beerGarden: [60, 60], amusement: [120, 60], nightPool: [70, 60], skyLounge: [50, 40] };
-export const VISIT_RATE = { fastfood: 1, restaurant: 0.8, shop: 0.8, cinema: 1.2, partyHall: 0.8, umiNoIe: 1, onsen: 0.8, aquarium: 1, terraceCafe: 1, beerGarden: 0.9, amusement: 1.2, nightPool: 0.9, skyLounge: 0.8 };
-export const VISIT_CAP = { fastfood: 14, restaurant: 12, shop: 10, cinema: 25, partyHall: 14, umiNoIe: 16, onsen: 20, aquarium: 24, terraceCafe: 14, beerGarden: 16, amusement: 30, nightPool: 16, skyLounge: 16 };
+export const STAY = { fastfood: [20, 25], restaurant: [40, 40], shop: [20, 30], cinema: [110, 20], partyHall: [120, 30], umiNoIe: [30, 40], onsen: [60, 60], aquarium: [70, 50], terraceCafe: [30, 30], beerGarden: [60, 60], amusement: [120, 60], nightPool: [70, 60], skyLounge: [50, 40], coworking: [180, 120], conference: [120, 60], cafeteria: [25, 15], gym: [50, 20] };
+export const VISIT_RATE = { fastfood: 1, restaurant: 0.8, shop: 0.8, cinema: 1.2, partyHall: 0.8, umiNoIe: 1, onsen: 0.8, aquarium: 1, terraceCafe: 1, beerGarden: 0.9, amusement: 1.2, nightPool: 0.9, skyLounge: 0.8, coworking: 0, conference: 0, cafeteria: 0, gym: 0.3 };
+export const VISIT_CAP = { fastfood: 14, restaurant: 12, shop: 10, cinema: 25, partyHall: 14, umiNoIe: 16, onsen: 20, aquarium: 24, terraceCafe: 14, beerGarden: 16, amusement: 30, nightPool: 16, skyLounge: 16, coworking: 0, conference: 0, cafeteria: 0, gym: 6 };
 // 中にいられる人数の上限（スーパー銭湯は大きいが無限ではない）
-export const CAPACITY = { onsen: 80, amusement: 120, aquarium: 160, nightPool: 60, skyLounge: 60 };
+export const CAPACITY = { onsen: 80, amusement: 120, aquarium: 160, nightPool: 60, skyLounge: 60, cafeteria: 90, gym: 30, coworking: 24, conference: 300 };
 // 屋外施設の天気による来客の倍率
 export const OUTDOOR_WEATHER = { rain: 0.2, typhoon: 0 };
 

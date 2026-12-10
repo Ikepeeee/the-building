@@ -13,6 +13,7 @@ import { ElevatorMixin, STANDBY } from './elevator.js';
 import { RouteMixin } from './route.js';
 import { PeopleMixin } from './people.js';
 import { ScenarioMixin } from './scenario.js';
+import { DowntownMixin } from './downtown.js';
 import { scenarioById } from './scenarios.js';
 import { GarbageMixin } from './garbage.js';
 
@@ -45,7 +46,7 @@ export class Tower {
     this.rng = makeRng(this.seed);
     // シナリオ（フリープレイでは null・既定値）
     this.scenario = null; this.scenarioDef = null; this.scn = null; this.theme = 'default';
-    this.minFloor = MIN_F; this.festival = null; this.weather = null; this.dateOffset = 0; this._scnQueue = [];
+    this.minFloor = MIN_F; this.festival = null; this.economy = null; this.intlConf = null; this.landmark = false; this.daycareNeed = 0; this.daycareCapacity = 0; this.weather = null; this.dateOffset = 0; this._scnQueue = [];
     this.legend = false; this.visitorsToday = 0; this.visitorsPerDay = 0; this.visitHist = [];
     this.time = 6 * 60;
     this.money = START_MONEY;
@@ -188,6 +189,10 @@ export class Tower {
     if (o.garbageBad) s += SIM.GARBAGE.penalty;
     if (o.parkingShort > 0) s += SIM.PARKING.penalty;
     if (o.medShort !== undefined && this.medShortRecent(o)) s += SIM.MEDICAL.penalty;
+    if (o.daycareShort > 0) s += SIM.DAYCARE_PENALTY;
+    if (o.lunchToday > 0) s -= SIM.CAFETERIA_BONUS;
+    // 大型オフィス（大企業）は評価の基準が厳しい
+    if (o.type === 'bigOffice') s = (s + this.bigOfficePenalty(o)) * SIM.BIG_OFFICE_STRICT;
     return s;
   }
   evalLevel(o) {
@@ -203,7 +208,9 @@ export class Tower {
   newReasons() { return { n: 0, stress: 0, wait: 0, stairs: 0, walk: 0, crowd: 0, fail: 0 }; }
   recordEval(o, p) {
     if (!o || o.dead || o.destroyed) return;
-    o.evalSum += Math.min(100, p.stress);
+    // ジムに行った人は、その日のストレスが下がる
+    const st = p.relaxUntil > this.time ? p.stress * 0.6 : p.stress;
+    o.evalSum += Math.min(100, st);
     o.evalN++;
     o.cWait += p.sWait;
     o.cStair += p.sStair;
@@ -311,6 +318,7 @@ export class Tower {
     this._popDirty = false;
     let pop = 0;
     for (const o of this.byType.office) if (o.occupied) pop += TYPES.office.cap;
+    for (const o of this.byType.bigOffice) if (o.occupied) pop += TYPES.bigOffice.cap;
     for (const o of this.byType.condo) if (o.occupied) pop += TYPES.condo.cap;
     for (const o of this.hotels) if (o.occupied) for (const p of o.members) pop += this.partySize(p);
     this.pop = pop;
@@ -350,7 +358,7 @@ export class Tower {
 
   starProgress() {
     if (this.tower) return { star: this.star, next: null, reqs: [] };
-    if (this.star >= 5) return { star: 5, next: 'TOWER', reqs: this.starReqs(6) };
+    if (this.star >= 5) return { star: 5, next: (this.scenarioDef && this.scenarioDef.finalTitle) || 'TOWER', reqs: this.starReqs(6) };
     return { star: this.star, next: this.star + 1, reqs: this.starReqs(this.star + 1) };
   }
 
@@ -797,7 +805,7 @@ export class Tower {
   }
 
   outing(p, types) {
-    if (p.state !== 'in') return;
+    if (p.state !== 'in') return false;
     let best = null, bc = Infinity;
     for (const t of types) {
       for (const o of this.byType[t]) {
@@ -808,9 +816,9 @@ export class Tower {
         if (c < bc) { bc = c; best = o; }
       }
     }
-    if (!best) return;
+    if (!best) return false;
     const o = best;
-    this.startTrip(p, o.f, this.spotIn(o), (pp) => this.atShop(pp, o));
+    return this.startTrip(p, o.f, this.spotIn(o), (pp) => this.atShop(pp, o));
   }
 
   // 連れ（1人の人オブジェクトがグループを代表する）。別の乱数を使うので、ゲームの乱数の並びは変わらない
@@ -852,6 +860,7 @@ export class Tower {
       this.dayLog.shop += pr;
       o.salesToday += pr; o.custToday++;
       this.recordEval(o, p);
+      if (this.scenarioDef) this.onShopVisit(p, o);
     }
     const [a, b] = STAY[o.type] || [20, 20];
     this.later(a + this.rand(b), () => this.afterVisit(p));
@@ -990,6 +999,7 @@ export class Tower {
     this.sickToday = 0;
     this.dailyIllness();
     this.scenarioDaily();
+    this.downtownDaily();
     this._xmas = this.isXmasEve();
   }
 
@@ -1001,7 +1011,7 @@ export class Tower {
     for (let f = MIN_F; f <= MAX_F; f++) { const row = this.grid[f]; for (let x = 0; x < W; x++) if (row[x] !== 0) tiles++; }
     cost += tiles * SIM.FLOOR_MAINT;
     for (const o of this.byType.lobby) cost += o.w * SIM.LOBBY_MAINT;
-    if (this.scenarioDef) cost += this.scenarioUpkeep();
+    if (this.scenarioDef) { cost += this.scenarioUpkeep() + this.operatingCost((this.day - 1) % 7 < 5); this.noteRating(); }
     if (cost) this.spend(cost);
     // 評価の集計と退去
     const left = [];
@@ -1016,7 +1026,7 @@ export class Tower {
       if (o.burnt > 0 && !o.burning) o.burnt = Math.max(0, o.burnt - 0.2);
       if (TENANT.has(o.type) && o.occupied) {
         if (this.evalLevel(o) === 'bad') {
-          if (++o.badDays >= 2) { this.vacate(o, true); left.push(o); }
+          if (++o.badDays >= this.badDaysLimit(o)) { this.vacate(o, true); left.push(o); }
         } else o.badDays = 0;
       }
     }
@@ -1066,6 +1076,7 @@ export class Tower {
     this.updateParking();
     this.hourlyEvents(h);
     this.scenarioHourly(h);
+    this.downtownHourly(h);
     this.flushScenario();
   }
 
@@ -1077,10 +1088,13 @@ export class Tower {
   }
 
   collectRent() {
-    let n = 0;
+    let n = 0, nb = 0;
     for (const o of this.byType.office) if (o.occupied) n++;
-    if (!n) return;
-    const v = n * TYPES.office.rent;
+    for (const o of this.byType.bigOffice) if (o.occupied && !o.destroyed) nb++;
+    if (!n && !nb) { this.noteRent(0); return; }
+    let v = n * TYPES.office.rent + nb * TYPES.bigOffice.rent;
+    if (this.scenarioDef) v = Math.round(v * this.rentMul());
+    this.noteRent(v);
     this.earn(v);
     this.dayLog.rent += v;
     this.sound('cash');
@@ -1095,14 +1109,15 @@ export class Tower {
     }
     for (const p of o.members.slice()) this.purge(p, false);
     o.members = []; o.occupied = false; o.badDays = 0; o.brand = ''; o.needsParking = 0; o.parkingShort = 0;
+    if (o.kids !== undefined) { o.kids = 0; o.daycareShort = 0; }
     o.evalSum = 0; o.evalN = 0;
   }
 
   tenancy(scale) {
     if (!this.entrances.length) return;
-    const moved = { office: 0, condo: 0 };
+    const moved = { office: 0, condo: 0, bigOffice: 0 };
     let sale = 0, first = null;
-    for (const t of ['office', 'condo']) {
+    for (const t of ['office', 'condo', 'bigOffice']) {
       for (const o of this.byType[t]) {
         if (o.occupied || o.burning) continue;
         const d = this.entranceDist(o.f, o.x + o.w / 2);
@@ -1112,7 +1127,7 @@ export class Tower {
         if (o.eval >= 45) f *= 0.3;
         if (o.vacantUntil > this.time) continue; // 悪評で退去した直後は入居が決まらない
         f *= this.serviceFactor(o.f);
-        const p = (t === 'office' ? SIM.TENANCY.office : SIM.TENANCY.condo) * scale * f * this.demandMul(t);
+        const p = (t === 'condo' ? SIM.TENANCY.condo : SIM.TENANCY.office) * scale * f * this.demandMul(t) * this.tenancyMul(t);
         if (this.r() < p) {
           this.moveIn(o);
           moved[t]++;
@@ -1121,9 +1136,9 @@ export class Tower {
         }
       }
     }
-    this.dayLog.inOffice += moved.office;
+    this.dayLog.inOffice += moved.office + moved.bigOffice;
     this.dayLog.inCondo += moved.condo;
-    if (moved.office || moved.condo) {
+    if (moved.office || moved.condo || moved.bigOffice) {
       // 最初の入居だけはその場で知らせる（以降は 0 時のまとめ）
       if (!this.flags.firstTenant) {
         this.flags.firstTenant = true;
@@ -1148,8 +1163,9 @@ export class Tower {
     this.rollParking(o);
     o.occupied = true; o.badDays = 0; o.evalSum = 0; o.evalN = 0; o.eval = Math.min(o.eval, 30);
     o.members = [];
-    const kind = o.type === 'office' ? 'worker' : 'resident';
+    const kind = o.type === 'condo' ? 'resident' : 'worker';
     for (let i = 0; i < T.cap; i++) o.members.push(this.newPerson(kind, o));
+    if (this.scenarioDef) this.onMoveIn(o);
     if (o.type === 'condo') {
       this.earn(T.sale);
       this.dayLog.sale += T.sale;
@@ -1159,11 +1175,13 @@ export class Tower {
 
   planDay(day, from) {
     for (const o of this.byType.office) this.planOffice(o, day, from);
+    for (const o of this.byType.bigOffice) this.planOffice(o, day, from);
     for (const o of this.byType.condo) this.planCondo(o, day, from);
   }
 
   planOffice(o, day, from) {
     if (!o.occupied || day % 7 >= 5) return;
+    if (this.scenarioDef && this.scenarioDef.commute) { this.planOfficeDowntown(o, day, from); return; }
     const b = day * DAY;
     for (const p of o.members) {
       // 出社は 7:30〜8:45、退社は 17:00〜18:30 に集中する（朝夕のラッシュ）
@@ -1255,13 +1273,14 @@ export class Tower {
     const wmul = this.weatherVisitorMul();
     if (wmul <= 0) return; // 台風の間は外からの来客が止まる
     this.beachVisitors(h);
+    this.downtownVisitors(h);
     const base = (0.4 + this.pop / 250) * wmul * this.seasonMul();
     for (const t of COMMERCE) {
       for (const o of this.byType[t]) {
         if (o.burning || !this.isOpen(o, h)) continue;
         if (t === 'partyHall' && h !== 12 && h !== 18) continue;
         if (this.entranceDist(o.f, o.x + o.w / 2) === Infinity) continue;
-        const lam = base * VISIT_RATE[t] * this.evalFactor(o) * this.demandMul(t) * this.outdoorMul(o);
+        const lam = base * VISIT_RATE[t] * this.evalFactor(o) * this.demandMul(t) * this.outdoorMul(o) * this.visitDemand(t, h);
         const n = Math.min(VISIT_CAP[t], Math.floor(lam * (0.5 + this.r())));
         for (let i = 0; i < n; i++) this.later(this.rand(55), () => this.visit(o));
       }
@@ -1307,6 +1326,7 @@ export class Tower {
       if (o.constructUntil > 0) { s.constructStart = o.constructStart; s.constructUntil = o.constructUntil; }
       if (o.needsParking) { s.needsParking = o.needsParking; s.moveSeq = o.moveSeq; }
       if (o.medShort !== undefined && o.medShort !== null) s.medShort = o.medShort;
+      if (o.kids) s.kids = o.kids;
       if (o.reviews && o.reviews.length) s.reviews = o.reviews.map((r) => ({ ...r }));
       if (this.hasEval(o)) { s.eval = +o.eval.toFixed(2); s.badDays = o.badDays; }
       if (TENANT.has(o.type) || HOTEL.has(o.type)) s.occupied = !!o.occupied;
@@ -1322,7 +1342,8 @@ export class Tower {
       v: SAVE_VERSION, w: W, seed: this.seed, time: this.time, money: this.money, star: this.star, tower: this.tower,
       nextId: this.nextId, ledger: { ...this.ledger }, yesterday: this.yesterday ? { ...this.yesterday } : null,
       scenario: this.serializeScenario(), weather: this.weather ? { ...this.weather } : null,
-      visitHist: [...this.visitHist], visitorsToday: this.visitorsToday, legend: this.legend,
+      visitHist: [...this.visitHist], visitorsToday: this.visitorsToday, legend: this.legend, landmark: this.landmark,
+      economy: this.economy ? { ...this.economy } : null, intlConf: this.intlConf ? { ...this.intlConf } : null,
       dayLog: { ...this.dayLog }, rows, objs, flags: { ...this.flags }, garbageBags: +this.garbageBags.toFixed(2), moveSeqN: this.moveSeqN,
       bomb: this.bomb ? { f: this.bomb.f, x: this.bomb.x, deadline: this.bomb.deadline, searched: [...this.bomb.searched], found: this.bomb.found } : null,
       fire: this.fire ? { start: this.fire.start, nextSpread: this.fire.nextSpread, heli: this.fire.heli, burned: this.fire.burned, saved: this.fire.saved, burning: [...this.fire.burning].map((o) => o.id) } : null,
@@ -1353,7 +1374,7 @@ export class Tower {
       if (typeof sc.clearDay === 'number') this.scenario.clearDay = sc.clearDay;
       if (typeof sc.failReason === 'string') this.scenario.failReason = sc.failReason;
       const scn = sc.scn || {};
-      this.scn = { story: { ...(scn.story || {}) }, poorDays: num(scn.poorDays, 0), typhoonAt: typeof scn.typhoonAt === 'number' ? scn.typhoonAt : null, rainUntil: null, ...(typeof scn.fwSeason === 'number' ? { fwSeason: scn.fwSeason } : {}) };
+      this.scn = { story: { ...(scn.story || {}) }, poorDays: num(scn.poorDays, 0), typhoonAt: typeof scn.typhoonAt === 'number' ? scn.typhoonAt : null, rainUntil: null, ...(typeof scn.fwSeason === 'number' ? { fwSeason: scn.fwSeason } : {}), ...(Array.isArray(scn.rentHist) ? { rentHist: scn.rentHist.filter((v) => typeof v === 'number').slice(-5) } : {}), ...(Array.isArray(scn.ratingHist) ? { ratingHist: scn.ratingHist.filter((v) => typeof v === 'number').slice(-30) } : {}) };
       const fe = sc.festival;
       if (fe && typeof fe === 'object' && ['announced', 'live', 'done'].includes(fe.state) && typeof fe.start === 'number') {
         this.festival = { kind: 'fireworks', day: num(fe.day, Math.floor(fe.start / DAY)), start: fe.start, end: num(fe.end, fe.start + 60), state: fe.state, postponed: !!fe.postponed, ...(fe.cancelled ? { cancelled: true } : {}) };
@@ -1365,6 +1386,9 @@ export class Tower {
     this.star = Math.max(1, Math.min(5, num(d.star, 1) | 0));
     this.tower = !!d.tower;
     this.legend = !!d.legend;
+    this.landmark = !!d.landmark;
+    if (d.economy && ['boom', 'normal', 'recession'].includes(d.economy.state)) this.economy = { state: d.economy.state, quarter: Math.max(1, num(d.economy.quarter, 1) | 0) };
+    if (d.intlConf && typeof d.intlConf.day === 'number') this.intlConf = { day: d.intlConf.day, id: num(d.intlConf.id, 0), started: !!d.intlConf.started };
     if (Array.isArray(d.visitHist)) this.visitHist = d.visitHist.filter((v) => typeof v === 'number').slice(-30);
     this.visitorsToday = num(d.visitorsToday, 0);
     this.visitorsPerDay = this.visitAvg(3);
@@ -1457,6 +1481,7 @@ export class Tower {
             .map((r) => ({ stars: Math.max(1, Math.min(5, num(r.stars, 3) | 0)), text: r.text.slice(0, 60), day: num(r.day, 0), name: String(r.name || '宿泊客').slice(0, 20) }));
         }
         if (typeof s.medShort === 'number') o.medShort = s.medShort;
+        if (typeof s.kids === 'number' && s.kids > 0) o.kids = Math.min(TYPES[o.type].cap || 0, s.kids | 0);
         if (s.needsParking) { o.needsParking = Math.max(0, num(s.needsParking, 0) | 0); o.moveSeq = num(s.moveSeq, 0); this.moveSeqN = Math.max(this.moveSeqN, o.moveSeq); }
         if (o.type === 'garbage') oldBags += Math.max(0, num(s.bags, 0));
         if (s.complaintUntil) { o.complaintUntil = num(s.complaintUntil, 0); o.complaint = String(s.complaint || ''); }
@@ -1564,15 +1589,17 @@ export class Tower {
   // ロード時: 時刻に応じて人を配置し直す
   repopulate() {
     const day = this.day, h = this.time / 60 % 24, weekday = day % 7 < 5, b = day * DAY;
-    for (const o of this.byType.office) {
+    for (const o of this.officeList()) {
       if (!o.occupied) continue;
       o.members = [];
-      for (let i = 0; i < TYPES.office.cap; i++) {
+      for (let i = 0; i < TYPES[o.type].cap; i++) {
         const p = this.newPerson('worker', o);
         o.members.push(p);
         if (weekday && h >= 9 && h < 17) { p.f = o.f; p.x = this.spotIn(o); this.settle(p, o); }
       }
+      if (o.kids) this.markKids(o);
     }
+    if (this.scenarioDef && this.scenarioDef.daycare) this.assignDaycare();
     for (const o of this.byType.condo) {
       if (!o.occupied) continue;
       o.members = [];
@@ -1635,5 +1662,5 @@ export class Tower {
   }
 }
 
-Object.assign(Tower.prototype, RouteMixin, BuildMixin, ElevatorMixin, GarbageMixin, EventsMixin, PanelMixin, PeopleMixin, ScenarioMixin);
+Object.assign(Tower.prototype, RouteMixin, BuildMixin, ElevatorMixin, GarbageMixin, EventsMixin, PanelMixin, PeopleMixin, ScenarioMixin, DowntownMixin);
 export default Tower;

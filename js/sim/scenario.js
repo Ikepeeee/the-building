@@ -33,6 +33,8 @@ export const ScenarioMixin = {
     this.scenario = { id: def.id, name: def.name, startDay: this.day, deadlineDay: this.day + def.deadlineDays, state: 'playing', grade: 0 };
     this.scn = { story: {}, poorDays: 0, typhoonAt: null, rainUntil: null };
     this.scn.story.intro = this.day;
+    // ビジネス街: 景気（最初の四半期）
+    if (def.economy) this.economy = { state: def.economy.first || 'normal', quarter: 1 };
     this.queueBeat('intro', 'intro');
   },
 
@@ -55,7 +57,17 @@ export const ScenarioMixin = {
   },
 
   // ★が上がったとき（checkStar から）
-  onStarUp(star) { if (this.scenarioDef) this.storyOnce(`star${star}`); },
+  onStarUp(star) {
+    if (!this.scenarioDef) return;
+    this.storyOnce(`star${star}`);
+    // 維持費がかかり始める・上がるときは、その額を知らせる
+    const U = this.scenarioDef.upkeep;
+    if (U && (U.byStar[star] || 0) > (U.byStar[star - 1] || 0)) {
+      const b = this.upkeepBreakdown();
+      const top = b.items.slice(0, 3).map((i) => `${i.label} ${fmtMoney(i.amount)}`).join('・');
+      this.msg(`★${star} のリゾートの基準で、維持費が1日 ${fmtMoney(b.total)} かかります（${top}${b.items.length > 3 ? ' ほか' : ''}）`, 'info');
+    }
+  },
 
   // 物語の次の節目（UI の「次にやること」用）
   nextBeat() {
@@ -80,15 +92,19 @@ export const ScenarioMixin = {
       const v = this.visitAvg(30), n = this.visitHist.length;
       out.push({ label: `30日平均の来訪者 ${tgt.toLocaleString('en-US')}人（${this.date.month}月の目標・現在 ${Math.round(v).toLocaleString('en-US')}人${n < 30 ? `・記録${n}日` : ''}）`, done: n >= 30 && v >= tgt });
     }
+    if (R.workers) {
+      const n = this.workerCount();
+      out.push({ label: `オフィスワーカー ${R.workers.toLocaleString('en-US')}人（現在 ${n.toLocaleString('en-US')}人）`, done: n >= R.workers });
+    }
     if (R.visitors) out.push({ label: `1日の来訪者 ${R.visitors.toLocaleString('en-US')}人（直近3日の平均 ${Math.round(this.visitorsPerDay).toLocaleString('en-US')}人）`, done: this.visitorsPerDay >= R.visitors });
-    for (const t of R.types || []) out.push({ label: t === 'seaChapel' ? `${floorName(TYPES.seaChapel.minF)}以上の${TYPES[t].name}` : TYPES[t].name, done: (this.byType[t] || []).length > 0 });
+    for (const t of R.types || []) out.push({ label: n === 6 && TYPES[t].minF ? `${floorName(TYPES[t].minF)}以上の${TYPES[t].name}` : TYPES[t].name, done: (this.byType[t] || []).length > 0 });
     for (const a of R.anyOf || []) out.push({ label: a.label, done: a.types.some((t) => (this.byType[t] || []).length > 0) });
     for (const c of R.counts || []) {
       const n = (this.byType[c.type] || []).length;
       const u = c.unit || '室';
       out.push({ label: `${TYPES[c.type].name} ${c.n}${u}（現在 ${n}${u}）`, done: n >= c.n });
     }
-    if (R.vip) out.push({ label: 'VIPの高評価', done: this.flags.vipOk, vip: true });
+    if (R.vip) out.push({ label: this.scenarioDef.vipLabel || 'VIPの高評価', done: this.flags.vipOk, vip: true });
     if (R.review) {
       const v = GOAL_METRICS.hotelReviewAll(this);
       out.push({ label: `ホテルの平均レビュー★${R.review.toFixed(1)}（現在 ${v === null ? '—' : '★' + v.toFixed(1)}）`, done: v !== null && v >= R.review });
@@ -97,35 +113,70 @@ export const ScenarioMixin = {
       const v = GOAL_METRICS.hotelReview30(this);
       out.push({ label: `直近30日のホテルの平均レビュー★${R.review30.toFixed(1)}（現在 ${v === null ? '—' : '★' + v.toFixed(1)}）`, done: v !== null && v >= R.review30 });
     }
-    if (R.wedding) out.push({ label: '夕日の結婚式', done: this.legend });
+    if (R.officeRating30) {
+      const v = this.officeRating30(), n = ((this.scn && this.scn.ratingHist) || []).length;
+      out.push({ label: `直近30日のオフィスの平均評価「良い」（現在 ${v === null ? '—' : v.toFixed(2)}／3${n < 30 ? `・記録${n}日` : ''}）`, done: n >= 30 && v >= R.officeRating30 });
+    }
+    if (R.officeRating) {
+      const v = this.officeRating();
+      out.push({ label: `オフィスの平均評価「${R.officeRating >= 2.5 ? '良い' : '普通'}」（現在 ${v === null ? '—' : v.toFixed(1)}／3）`, done: v !== null && v >= R.officeRating });
+    }
+    if (R.wedding) {
+      const wd = this.scenarioDef.wedding || {};
+      out.push({ label: wd.label || '夕日の結婚式', done: wd.ending === 'landmark' ? this.landmark : this.legend });
+    }
     return out;
   },
 
   // ---- リゾートの維持費（★が上がるほど基準が上がる） ----
-  upkeepOf(o) {
+  // 施設1つの1日の維持費（★ star のとき。季節で休業中なら 0）
+  upkeepOf(o, star = this.star) {
     const U = this.scenarioDef && this.scenarioDef.upkeep;
-    const base = U && U.types[o.type];
-    return base ? Math.round(base * (U.byStar[this.star] ?? 1)) : 0;
+    if (!U || o.destroyed) return 0;
+    const base = (U.types[o.type] || 0) + ((U.rooms && U.rooms[o.type]) || 0) + (!U.rooms && U.perRoom && HOTEL.has(o.type) && o.type !== 'cottage' ? U.perRoom : 0);
+    if (!base) return 0;
+    const om = this.scenarioDef.openMonths && this.scenarioDef.openMonths[o.type];
+    if (om && !om.includes(this.date.month)) return 0;
+    return Math.round(base * (U.byStar[star] ?? 1));
   },
-  scenarioUpkeep() {
+  // 維持費の内訳 { total, star, items: [{ key, label, n, amount }] }。star を渡すと、その★になったときの見込み
+  upkeepBreakdown(star = this.star) {
     const U = this.scenarioDef && this.scenarioDef.upkeep;
-    if (!U) return 0;
-    let c = 0;
-    for (const t in U.types) for (const o of this.byType[t] || []) if (!o.destroyed) c += this.upkeepOf(o);
-    // 浜の監視・清掃・宣伝（固定）と、客室ごとのサービス水準
-    const k = U.byStar[this.star] ?? 1;
-    c += Math.round(((U.base || 0) + (U.perRoom || 0) * GOAL_METRICS.hotelRooms(this)) * k);
-    return c;
+    if (!U) return { total: 0, star, items: [] };
+    const k = U.byStar[star] ?? 1;
+    const items = [];
+    const base = Math.round((U.base || 0) * k);
+    if (base) items.push({ key: 'base', label: '浜の監視・清掃・宣伝', n: 1, amount: base });
+    const types = new Set([...Object.keys(U.types || {}), ...Object.keys(U.rooms || {})]);
+    if (U.perRoom) for (const t of HOTEL) types.add(t);
+    for (const t of types) {
+      let n = 0, amount = 0;
+      for (const o of this.byType[t] || []) { const a = this.upkeepOf(o, star); if (a) { n++; amount += a; } }
+      if (amount) items.push({ key: t, label: TYPES[t].name, n, amount });
+    }
+    items.sort((a, b) => b.amount - a.amount);
+    return { total: items.reduce((s, i) => s + i.amount, 0), star, items };
+  },
+  scenarioUpkeep() { return this.upkeepBreakdown().total; },
+  // 今夜の維持費の見込み（UI 用）。★3 のうちは ★4 になったときの見込みも
+  upkeepPreview() {
+    if (!this.scenarioDef || !this.scenarioDef.upkeep) return null;
+    const now = this.upkeepBreakdown();
+    return { tonight: now.total, items: now.items, atNextStar: this.star < 5 ? this.upkeepBreakdown(this.star + 1).total : null };
   },
   visitors30Target(R) { return typeof R.visitors30 === 'number' ? R.visitors30 : R.visitors30[this.date.month] ?? 0; },
   // 同じ種類の目玉施設は、2つ目・3つ目…ほど呼べる客が減る（1, 0.67, 0.5, 0.4…）。種類をそろえるほうが効く
   sameKindMul(i, type = 'aquarium') {
     const k = this.scenarioDef && this.scenarioDef.sameKind;
-    return k && k.types.includes(type) ? 1 / (1 + k.drop * i) : 1;
+    if (!k || !k.types.includes(type)) return 1;
+    const free = (k.free && k.free[type]) || 0; // free: 効き目が落ちない数（海の家は2軒まで）
+    const j = free ? Math.max(0, i - free + 1) : i;
+    return 1 / (1 + k.drop * j);
   },
   // 冬（オフシーズン）は、季節に関係ない目玉施設（水族館・遊園地など）にも客足が鈍る
-  offSeasonMul() {
+  offSeasonMul(A) {
     const O = this.scenarioDef && this.scenarioDef.offSeason;
+    if (A && A.allYear) return 1; // スカイラウンジは一年中（夜景は冬もきれい）
     return O && O.months.includes(this.date.month) ? O.mul : 1;
   },
   // 宿泊客の期待（★が上がるほど辛口）。{ plain4, stress, wait } を addReview が使う
@@ -246,7 +297,7 @@ export const ScenarioMixin = {
   demandMul(type) {
     const def = this.scenarioDef;
     if (!def || !def.demand) return 1;
-    return (HOTEL.has(type) ? def.demand.hotel : def.demand[type]) ?? 1;
+    return def.demand[type] ?? (HOTEL.has(type) ? def.demand.hotel : undefined) ?? 1;
   },
   seasonMul() {
     const def = this.scenarioDef;
@@ -273,7 +324,7 @@ export const ScenarioMixin = {
         const o = list[i];
         if (o.burning || !this.isOpen(o, h)) continue;
         if (this.entranceDist(o.f, o.x + o.w / 2) === Infinity) continue;
-        const lam = A.rate * this.sameKindMul(i, t) * this.timeMul(o, h) * (A.season ? this.seasonMul() : this.offSeasonMul()) * this.weatherVisitorMul() * this.evalFactor(o) * this.outdoorMul(o);
+        const lam = A.rate * this.sameKindMul(i, t) * this.timeMul(o, h) * (A.season ? this.seasonMul() : this.offSeasonMul(A)) * this.weatherVisitorMul() * this.evalFactor(o) * this.outdoorMul(o);
         const n = Math.floor(lam * (0.5 + this.r()));
         for (let i = 0; i < n; i++) this.later(this.rand(55), () => this.visit(o));
       }

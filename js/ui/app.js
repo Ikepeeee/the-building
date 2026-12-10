@@ -108,9 +108,9 @@ export class App {
     sim.on('star', mine((s) => { if (!this.restoring && this.started) this.dialogs.enqueue({ type: 'star', star: s.star }); }));
     sim.on('scenario', mine((d) => {
       if (this.restoring || !this.started) return;
-      if (d.kind === 'clear' || d.kind === 'fail' || d.kind === 'legend') this.calmSpeed();
+      if (d.kind === 'clear' || d.kind === 'fail' || d.kind === 'legend' || d.kind === 'landmark') this.calmSpeed();
       // 伝説のリゾート（TOWER 相当）は 'tower' と同じ枠で1回だけ出す
-      if (d.kind === 'legend') { this.dialogs.enqueue({ type: 'tower', data: d }); return; }
+      if (d.kind === 'legend' || d.kind === 'landmark') { this.dialogs.enqueue({ type: 'tower', data: d }); return; }
       this.dialogs.enqueue({ type: 'scenario', data: d });
     }));
     sim.on('tower', mine((d) => { if (!this.restoring && this.started) { this.calmSpeed(); this.dialogs.enqueue({ type: 'tower', data: d }); } }));
@@ -678,17 +678,47 @@ export class App {
     this.doBuild(d.tool, p);
   }
 
+  /**
+   * 撤去で実際に消えるもの（sim の _planBulldoze と同じ順: 範囲に移動手段があれば移動手段だけ、無ければ施設）。
+   * 確認ダイアログと確定バーはこの一覧を出す（表示と結果を一致させる）
+   */
+  bulldozeTargets(p) {
+    const sim = this.sim;
+    const f = p.f | 0;
+    const a = Math.max(0, Math.min(p.x, p.x2 ?? p.x)), b = Math.min(W - 1, Math.max(p.x, p.x2 ?? p.x));
+    const pick = (layer) => {
+      const ids = new Set();
+      for (let x = a; x <= b; x++) { let c = 0; try { c = layer(f, x); } catch { c = 0; } if (c > 0) ids.add(c); }
+      return [...ids].map((id) => sim.objs.get(id)).filter(Boolean);
+    };
+    const tcell = typeof sim.tcell === 'function' ? (ff, x) => sim.tcell(ff, x) : (ff, x) => (sim.tgrid && sim.tgrid[ff] ? sim.tgrid[ff][x] : 0);
+    const cell = typeof sim.cell === 'function' ? (ff, x) => sim.cell(ff, x) : (ff, x) => (sim.grid && sim.grid[ff] ? sim.grid[ff][x] : 0);
+    const transports = pick(tcell);
+    if (transports.length) return { list: transports, transports: true, rest: pick(cell).length };
+    return { list: pick(cell), transports: false, rest: 0 };
+  }
+
+  /** 撤去の一覧の文（「エレベーター・スカイラウンジ」など） */
+  bulldozeText(t) {
+    const names = t.list.map((o) => TYPES[o.type]?.name).filter(Boolean);
+    const uniq = [...new Set(names)];
+    let s = `${uniq.slice(0, 4).join('・')}${uniq.length > 4 ? ' など' : ''}`;
+    if (t.rest) s += `（移動手段を先に撤去します。同じ範囲の施設 ${t.rest}件は残ります。もう一度撤去すると消えます）`;
+    return s;
+  }
+
+  bulldozePendingText(p) {
+    let t = null;
+    try { t = p ? this.bulldozeTargets(p) : null; } catch (e) { t = null; }
+    if (!t || !t.list.length) return '範囲のフロアを撤去します（返金なし）';
+    return `${t.list.length}件を撤去: ${this.bulldozeText(t)}（返金なし）`;
+  }
+
   /** PC の撤去: 施設を含むときだけ確認する（空きフロアだけならすぐ撤去） */
   async confirmBulldoze(p) {
-    const ids = new Set();
-    const row = this.sim.grid && this.sim.grid[p.f];
-    const a = Math.min(p.x, p.x2 ?? p.x), b = Math.max(p.x, p.x2 ?? p.x);
-    const trow = this.sim.tgrid && this.sim.tgrid[p.f];
-    if (row) for (let x = Math.max(0, a); x <= Math.min(W - 1, b); x++) { if (row[x] > 0) ids.add(row[x]); if (trow && trow[x] > 0) ids.add(trow[x]); }
-    if (ids.size) {
-      const names = [...ids].map((id) => TYPES[this.sim.objs.get(id)?.type]?.name).filter(Boolean);
-      const uniq = [...new Set(names)].slice(0, 4).join('・');
-      const ok = await this.dialogs.confirm(`${ids.size}件の施設を撤去しますか？`, { text: `${uniq}${names.length > 4 ? ' など' : ''}を撤去します。元に戻せません。返金はありません。`, okLabel: '撤去する', danger: true });
+    const t = this.bulldozeTargets(p);
+    if (t.list.length) {
+      const ok = await this.dialogs.confirm(`${t.list.length}件を撤去しますか？`, { text: `${this.bulldozeText(t)}を撤去します。元に戻せません。返金はありません。`, okLabel: '撤去する', danger: true });
       if (!ok) return;
     }
     this.doBuild('bulldoze', p);
@@ -1139,7 +1169,7 @@ export class App {
       cb.notes.textContent = this.copy.xFree ? '横にも動かせます' : '横の位置はコピー元と同じ（↔ で解除）';
     } else {
       cb.cost.textContent = pd.ghost.label || '';
-      cb.desc.textContent = pd.tool === 'bulldoze' ? '範囲の施設・フロアを撤去します（返金なし）' : (HINT_DESC[pd.tool] || (t && t.desc) || '');
+      cb.desc.textContent = pd.tool === 'bulldoze' ? this.bulldozePendingText(pd.p) : (HINT_DESC[pd.tool] || (t && t.desc) || '');
       cb.notes.textContent = t ? placementNotes(t).join('・') : '';
     }
     cb.copyBox.hidden = !copy;

@@ -6,8 +6,10 @@ const isT = (t) => TRANSPORT_TYPES.includes(t);
 
 export class Tower {
   constructor(opts = {}) {
-    this.scenario = opts.scenario === 'seaside' ? { id: 'seaside', name: '海辺のリゾート', startDay: 0, deadlineDay: 120, state: 'playing', grade: 0 } : null;
-    this.theme = this.scenario ? 'seaside' : 'default';
+    this.scenario = opts.scenario === 'seaside' ? { id: 'seaside', name: '海辺のリゾート', startDay: 0, deadlineDay: 120, state: 'playing', grade: 0 }
+      : opts.scenario === 'downtown' ? { id: 'downtown', name: 'ビジネス街', startDay: 0, deadlineDay: 120, state: 'playing', grade: 0 } : null;
+    this.theme = this.scenario ? (this.scenario.id === 'downtown' ? 'business' : 'seaside') : 'default';
+    this.economy = this.scenario && this.scenario.id === 'downtown' ? { state: 'boom', quarter: 1 } : null;
     this.minFloor = this.scenario ? -2 : -10;
     this.weather = null;
     this._introDone = !this.scenario;

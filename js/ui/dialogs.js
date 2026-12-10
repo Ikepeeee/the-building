@@ -1,13 +1,18 @@
 // モーダル類: 事件の prompt、確認、メニュー、遊び方、状況（★進捗・財務）、セーブ入出力、★昇格演出、エンディング
 import { TYPES, STAR_POP, LOBBY_FLOORS, SAVE_KEY, fmtMoney, floorName } from '../sim/constants.js';
 import { SPEED_ONE } from './speeds.js';
+import { topTitleOf, nextLabelOf, finalNameOf } from './hud.js';
 import { iconURL } from './icons.js';
 import { portraitURL } from './portraits.js';
+import { upkeepBreakdown, scenarioUpkeepRows } from './upkeep.js';
 import { exportText, parseImport, downloadText, peekSave, storage } from './save.js';
 
 const GO_KEY = SAVE_KEY + '.goSee';
-const EVENT_ICON = { typhoon: '🌀', fireworks: '🎆', vip: '🎩', wedding: '💒', fire: '🔥', bomb: '💣', explosion: '💥', heli: '🚁' };
-const PROMPT_ICON = { bomb: '💣', fire: '🔥', vip: '🎩', wedding: '💒', roach: '🪳', santa: '🎅' };
+const EVENT_ICON = { typhoon: '🌀', fireworks: '🎆', vip: '🎩', wedding: '💒', ceremony: '🎀', conference: '🎤', fire: '🔥', bomb: '💣', explosion: '💥', heli: '🚁' };
+const PROMPT_ICON = { bomb: '💣', fire: '🔥', vip: '🎩', wedding: '💒', ceremony: '🎀', conference: '🎤', roach: '🪳', santa: '🎅' };
+// ビジネス街の本社の移転式典は sim では kind 'wedding' で来る（題名で見分けて、式典らしいアイコンにする）
+const isCeremony = (d) => !!d && (d.kind === 'ceremony' || (d.kind === 'wedding' && /式典|本社/.test(`${d.title || ''}`)));
+const promptIcon = (d) => (isCeremony(d) ? '🎀' : EVENT_ICON[d.kind] || PROMPT_ICON[d.kind] || '📢');
 
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -186,7 +191,7 @@ export class Dialogs {
     if (app.decidedRecently(d.kind)) { done(); return; } // 判断の prompt で答え済み
     const what = d.title || '事件';
     const body = h('div', {},
-      h('div', { class: 'prompt-icon', text: EVENT_ICON[d.kind] || PROMPT_ICON[d.kind] || '📢' }),
+      h('div', { class: 'prompt-icon', text: promptIcon(d) }),
       d.text ? h('p', { text: d.text }) : null,
       // sim の title が文（〜ました／〜ます）ならそのまま、名詞なら「〜が始まりました」
       h('p', { class: 'es-q', text: `${/(ました|ます)$/.test(what) ? what : `${what}が始まりました`}。見に行きますか？` }));
@@ -211,7 +216,7 @@ export class Dialogs {
       goChk.addEventListener('change', () => storage.set(GO_KEY, goChk.checked ? '1' : '0'));
     }
     const body = h('div', {},
-      h('div', { class: 'prompt-icon', text: PROMPT_ICON[p.kind] || '📢' }),
+      h('div', { class: 'prompt-icon', text: isCeremony(p) ? '🎀' : PROMPT_ICON[p.kind] || '📢' }),
       ...(String(p.text || '').split('\n').map((line) => h('p', { text: line }))),
       decision ? h('label', { class: 'go-see' }, goChk, ' 答えたあと現場を見に行く（等速）') : null);
     const choices = Array.isArray(p.choices) && p.choices.length ? p.choices : [{ label: 'OK', value: true }];
@@ -247,9 +252,10 @@ export class Dialogs {
     const el = h('div', { class: 'celebrate', role: 'dialog', 'aria-label': `★${star}` });
     el.append(this.confetti(60));
     el.append(h('div', { class: 'c-star', text: '★' }));
-    el.append(h('h2', { text: star >= 5 ? '★5 超高層ビルに認定！' : `★${star} に昇格！` }));
-    const msg = { 2: 'ホテルや商業施設が建てられるようになりました。', 3: '急行エレベーターや映画館などが解放されました。', 4: '地下鉄駅を建てて、さらに人を呼び込もう。', 5: '100Fに大聖堂を建てて、結婚式を成功させよう！' }[star] || '';
-    if (msg) el.append(h('p', { text: msg }));
+    const sim = app.sim;
+    const scn = !!(sim && sim.scenarioDef);
+    el.append(h('h2', { text: star >= 5 && !scn ? '★5 超高層ビルに認定！' : `★${star} に昇格！` }));
+    el.append(...this.starMessage(sim, star).map((t) => h('p', { text: t })));
     if (unlocked.length) {
       const u = h('div', { class: 'c-unlock' }, h('div', { text: '新しく建てられる施設' }));
       for (const [k, t] of unlocked) u.append(h('span', { class: 'u' }, h('img', { src: iconURL(k), alt: '' }), t.name));
@@ -269,6 +275,31 @@ export class Dialogs {
     document.getElementById('app').append(el);
   }
 
+  /** ★が上がったときの一言。シナリオでは starProgress() の次の条件と、維持費の変化から作る */
+  starMessage(sim, star) {
+    const out = [];
+    if (!sim || !sim.scenarioDef) {
+      const msg = { 2: 'ホテルや商業施設が建てられるようになりました。', 3: '急行エレベーターや映画館などが解放されました。', 4: '地下鉄駅を建てて、さらに人を呼び込もう。', 5: '100Fに大聖堂を建てて、結婚式を成功させよう！' }[star];
+      if (msg) out.push(msg);
+      return out;
+    }
+    let prog = null;
+    try { prog = sim.starProgress(); } catch (e) { console.error(e); }
+    if (prog && prog.next != null && Array.isArray(prog.reqs) && prog.reqs.length) {
+      const left = prog.reqs.filter((r) => !r.done).map((r) => r.label);
+      const final = typeof prog.next !== 'number';
+      const name = final ? `「${finalNameOf(sim, prog.next)}」` : `★${prog.next}`;
+      const list = (left.length ? left : prog.reqs.map((r) => r.label)).slice(0, 4).join('・');
+      out.push(final ? `最後の目標${name}へ: ${list}` : `次の${name}へ: ${list}`);
+    }
+    // 維持費が上がったとき（★で基準が変わる）
+    try {
+      const prev = scenarioUpkeepRows(sim, star - 1).total, now = scenarioUpkeepRows(sim, star).total;
+      if (now !== prev) out.push(`リゾートの基準が上がり、維持費は 1日 ${fmtMoney(now)}（${now > prev ? '+' : ''}${fmtMoney(now - prev)}）になります。`);
+    } catch (e) { console.error(e); }
+    return out;
+  }
+
   confetti(n) {
     const box = h('div', { class: 'confetti' });
     const colors = ['#ffcc33', '#ff5a7a', '#5ad1ff', '#7cff6a', '#ffffff', '#b07aff'];
@@ -286,13 +317,14 @@ export class Dialogs {
   showEnding(done, d) {
     const app = this.app;
     const sim = app.sim;
-    // 海辺のシナリオでは「伝説のリゾート」（TOWER 相当）
-    const legend = !!(sim.scenario || (d && d.kind === 'legend'));
+    // シナリオの最終目標: 海辺は「伝説のリゾート」、ビジネス街は「街のランドマーク」（どちらも TOWER 相当）
+    const landmark = !!((sim.scenario && sim.scenario.id === 'downtown') || (d && d.kind === 'landmark'));
+    const legend = !landmark && !!(sim.scenario || (d && d.kind === 'legend'));
     app.sound.play('bells');
     setTimeout(() => app.sound.play('fanfare'), 1800);
     let shops = 0, tenants = 0;
     for (const o of sim.objs.values()) { if (TYPES[o.type]?.cat === 'commerce') shops++; if (o.occupied) tenants++; }
-    const el = h('div', { class: 'ending' + (legend ? ' legend' : ''), role: 'dialog', 'aria-label': legend ? '伝説のリゾート' : 'TOWER 達成' });
+    const el = h('div', { class: 'ending' + (legend ? ' legend' : '') + (landmark ? ' landmark' : ''), role: 'dialog', 'aria-label': landmark ? '街のランドマーク' : legend ? '伝説のリゾート' : 'TOWER 達成' });
     el.append(this.confetti(90));
     const fin = h('table', { class: 'fin' },
       h('tr', {}, h('th', { text: '達成までの日数' }), h('td', { text: `${sim.day + 1}日` })),
@@ -312,12 +344,19 @@ export class Dialogs {
           h('figure', {}, h('img', { class: 'talk-face', src: portraitURL('町長'), alt: '' }), h('figcaption', { text: '町長' })),
           h('figure', {}, h('img', { class: 'talk-face', src: portraitURL('民宿のおかみさん'), alt: '' }), h('figcaption', { text: 'おかみさん' }))),
         d && d.text ? h('p', { class: 'couple-text', text: `${d.speaker ? d.speaker + '「' : '「'}${d.text}」` }) : h('p', { class: 'couple-text', text: '「ふたりの門出を、町じゅうで祝おう！」' }))
-      : null;
+      : landmark
+        ? h('div', { class: 'couple' },
+          h('div', { class: 'couple-main' },
+            h('figure', {}, h('img', { class: 'talk-face big', src: portraitURL('霧島'), alt: '' }), h('figcaption', { text: '霧島 遥' })),
+            h('figure', {}, h('img', { class: 'talk-face big', src: portraitURL('早瀬'), alt: '' }), h('figcaption', { text: '早瀬 蒼' })),
+            h('figure', {}, h('img', { class: 'talk-face big', src: portraitURL('大門'), alt: '' }), h('figcaption', { text: '大門さん' }))),
+          h('p', { class: 'couple-text', text: d && d.text ? `${d.speaker ? d.speaker + '「' : '「'}${d.text}」` : '「このビルが、街の新しい顔になりました。」' }))
+        : null;
     const box = h('div', { class: 'e-box' },
-      h('p', { text: legend ? '海のチャペルで、渚と航の夕日の結婚式が無事に挙がりました。' : '100Fの大聖堂で、結婚式が無事に挙がりました。' }),
-      h('h1', { class: 'e-tower', text: legend ? (sim.titleText || 'LEGEND') : 'TOWER' }),
-      h('h2', { text: legend ? 'おめでとうございます！「伝説のリゾート」になりました' : 'おめでとうございます！ 最高ランク「TOWER」に認定されました' }),
-      h('p', { text: legend ? '寂れた浜は、誰もが憧れる伝説のリゾートとしてよみがえりました。' : 'ロビーから始まった小さなビルは、街いちばんの超高層タワーになりました。' }),
+      h('p', { text: landmark ? '世界的企業の本社の移転式典が、テープカットとともに無事に終わりました。' : legend ? '海のチャペルで、渚と航の夕日の結婚式が無事に挙がりました。' : '100Fの大聖堂で、結婚式が無事に挙がりました。' }),
+      h('h1', { class: 'e-tower', text: landmark ? (sim.titleText || 'LANDMARK') : legend ? (sim.titleText || 'LEGEND') : 'TOWER' }),
+      h('h2', { text: landmark ? 'おめでとうございます！「街のランドマーク」になりました' : legend ? 'おめでとうございます！「伝説のリゾート」になりました' : 'おめでとうございます！ 最高ランク「TOWER」に認定されました' }),
+      h('p', { text: landmark ? '駅前の再開発地は、世界中の企業が集まる街のランドマークになりました。早瀬の会社も、本社ビルの一員です。' : legend ? '寂れた浜は、誰もが憧れる伝説のリゾートとしてよみがえりました。' : 'ロビーから始まった小さなビルは、街いちばんの超高層タワーになりました。' }),
       talk,
       fin,
       h('div', { class: 'e-btns' },
@@ -352,11 +391,17 @@ export class Dialogs {
     }).then(() => done());
   }
 
+  /** シナリオの経過日数（sim の clearScenario と同じ: 終わった日 − 開始日） */
+  scenarioDays(sim) {
+    const sc = sim.scenario || {};
+    const end = sc.clearDay ?? sc.failDay ?? sim.day;
+    return Math.max(0, end - (sc.startDay || 0));
+  }
+
   scenarioStats(sim) {
     const rooms = [...sim.objs.values()].filter((o) => /^hotel/.test(o.type)).length;
-    const startDay = (sim.scenario && sim.scenario.startDay) || 0;
     return h('table', { class: 'fin' },
-      h('tr', {}, h('th', { text: 'かかった日数' }), h('td', { text: `${sim.day - startDay + 1}日` })),
+      h('tr', {}, h('th', { text: 'かかった日数' }), h('td', { text: `${this.scenarioDays(sim)}日` })),
       h('tr', {}, h('th', { text: 'ホテルの客室' }), h('td', { text: `${rooms}室` })),
       h('tr', {}, h('th', { text: '人口' }), h('td', { text: `${(sim.pop | 0).toLocaleString('en-US')}人` })),
       h('tr', {}, h('th', { text: '資金' }), h('td', { text: fmtMoney(sim.money) })));
@@ -365,7 +410,7 @@ export class Dialogs {
   showScenarioClear(d, done) {
     const app = this.app, sim = app.sim;
     const grade = Math.max(0, Math.min(3, d.grade ?? (sim.scenario && sim.scenario.grade) ?? 0));
-    const best = sim.scenario ? app.recordScenario(sim.scenario.id, grade, sim.day) : false;
+    const best = sim.scenario ? app.recordScenario(sim.scenario.id, grade, this.scenarioDays(sim)) : false;
     app.sound.play('fanfare');
     const el = h('div', { class: 'ending scn-end clear', role: 'dialog', 'aria-label': 'シナリオクリア' });
     el.append(this.confetti(70));
@@ -575,17 +620,29 @@ export class Dialogs {
     return closeFn;
   }
 
+  /** ヘルプ: いま遊んでいるシナリオの★の条件（sim.starProgress() から作るので数値がずれない） */
+  helpStarHtml() {
+    const sim = this.app.sim;
+    if (!sim || !sim.scenarioDef || !this.app.started) return '';
+    let prog = null;
+    try { prog = sim.starProgress(); } catch { prog = null; }
+    if (!prog || prog.next == null || !Array.isArray(prog.reqs) || !prog.reqs.length) return '';
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const name = nextLabelOf(sim, prog.next);
+    return `<h3>いまの次の目標（${esc(name)}）</h3><ul>${prog.reqs.map((r) => `<li>${r.done ? '✓ ' : ''}${esc(r.label)}</li>`).join('')}</ul>`;
+  }
+
   status() {
     const app = this.app;
     const sim = app.sim;
     if (!sim) return;
     const body = h('div');
     const star = Math.max(1, Math.min(5, sim.star | 0));
-    body.append(h('div', { class: 'big-stars', html: (sim.legend || (sim.scenario && sim.tower)) ? (sim.titleText || 'LEGEND') : sim.tower ? 'TOWER' : '★'.repeat(star) + `<span class="dim">${'★'.repeat(5 - star)}</span>` }));
+    body.append(h('div', { class: 'big-stars', html: topTitleOf(sim) || '★'.repeat(star) + `<span class="dim">${'★'.repeat(5 - star)}</span>` }));
     let prog = null;
     try { prog = sim.starProgress(); } catch (e) { console.error(e); }
     if (prog) {
-      const nextLabel = prog.next == null ? null : typeof prog.next === 'number' ? `★${prog.next}` : String(prog.next);
+      const nextLabel = nextLabelOf(sim, prog.next);
       body.append(h('h3', { text: nextLabel ? `${nextLabel} への条件` : '最高ランクに到達しました' }));
       if (Array.isArray(prog.reqs) && prog.reqs.length) {
         const ul = h('ul', { class: 'reqs' });
@@ -605,6 +662,19 @@ export class Dialogs {
       h('tr', {}, h('th', { text: '収入' }), cell(lg.income || 0, 1), cell(y ? y.income || 0 : null, 1)),
       h('tr', {}, h('th', { text: '支出' }), cell(lg.expense || 0, -1), cell(y ? y.expense || 0 : null, -1)),
       h('tr', {}, h('th', { text: '収支' }), cell(net(lg), Math.sign(net(lg))), cell(net(y), y ? Math.sign(net(y)) : 0))));
+    // 今夜（0時）に引かれる維持費の内訳
+    let up = null;
+    try { up = upkeepBreakdown(sim); } catch (e) { console.error(e); }
+    if (up && up.total > 0) {
+      body.append(h('h3', { text: `今夜の維持費 ${fmtMoney(up.total)}（毎日0時）` }));
+      const t = h('table', { class: 'stats upkeep' });
+      for (const r of up.rows) t.append(h('tr', {}, h('th', { text: r.label }), h('td', { text: fmtMoney(r.v) })));
+      if (up.scn && up.scn.rows.length) {
+        t.append(h('tr', { class: 'sub-h' }, h('th', { text: `リゾートの維持費（★${sim.star}・×${up.scn.k}）` }), h('td', { text: fmtMoney(up.scn.total) })));
+        for (const r of up.scn.rows) t.append(h('tr', { class: 'sub' }, h('th', { text: `　${r.label}` }), h('td', { text: fmtMoney(r.v) })));
+      }
+      body.append(t);
+    }
     body.append(h('table', { class: 'stats', style: 'margin-top:10px' },
       h('tr', {}, h('th', { text: '資金' }), h('td', { text: fmtMoney(sim.money) })),
       h('tr', {}, h('th', { text: '人口' }), h('td', { text: `${(sim.pop | 0).toLocaleString('en-US')}人` })),
@@ -619,10 +689,12 @@ export class Dialogs {
       <p>1Fにロビーを作り、オフィス・マンション・ホテル・お店を建ててビルに人を呼び込みましょう。人口が増えると★が上がり、新しい施設が建てられるようになります。★5で100Fに大聖堂を建て、結婚式が成功すれば最高ランク「TOWER」達成です。</p>
       <h3>フリープレイとシナリオ</h3>
       <p><b>フリープレイ</b>は期限なしで TOWER を目指す遊び方。<b>シナリオ</b>は目標と期限のある物語つきのステージで、シナリオごとに別に保存され、クリアすると成績（★1〜3）が残ります。シナリオ中は下のメニューの「🎯 目標」ボタンで、進み具合・残り日数・次にやること・物語のヒントが見られます。</p>
-      <p>「海辺のリゾート」: 120日以内に、ホテルの客室40室・平均レビュー★4.0（直近30日）・1日の来訪者1,500人を同時に達成。★は人口ではなく「1日の来訪者」で上がります（HUD の★で条件を確認）。夏は観光客が倍増、浜からの客は 1F・2F の店に多く来ます。秋の台風に注意（警備室があると被害が減ります）。</p>
+      <p>「海辺のリゾート」: 120日以内に、ホテルの客室40室・平均レビュー★4.0（直近30日）・1日の来訪者1,500人を同時に達成。★は人口ではなく、来訪者（季節ごとの目標）・段階ごとの目玉施設・ホテルのレビューで上がります（いまの条件は HUD の★で確認）。★4 からはリゾートの維持費（毎日0時）がかかります（資金のボタンで内訳）。夏は観光客が倍増、浜からの客は 1F・2F の店に多く来ます。秋の台風に注意（警備室があると被害が減ります）。</p>
       <p>「リゾート」タブの専用施設: <b>海の家</b>（1F・夏だけ）、<b>スーパー銭湯</b>（2フロア・ホテルの評判が上がる）、<b>水族館</b>（2フロア・大水槽とイルカショーあり（1日4回）・季節を問わず人を呼ぶ）、<b>遊園地</b>（3フロアの屋外施設・★4）、<b>屋外プール</b>（昼は家族、夜はナイトプール）、<b>スカイラウンジ</b>（20F以上・夜景）、<b>コテージ</b>（浜や屋上の宿泊施設）、<b>海のチャペル</b>（30F以上・★5）。屋外施設の上には何も建てられません。</p>
       <p><b>花火大会</b>: 7〜8月の毎週土曜の夜。3日前にお知らせ（HUD の下に 🎆）。当日は観光客が2〜3倍になり、屋外施設やスカイラウンジがあるほど人が集まります。</p>
       <p>物語: 渚（ホテルのフロント係）と航（ライフガード）の関係が節目ごとに進み、★5 でプロポーズ。海のチャペルで2人の結婚式が成功すると「伝説のリゾート」（LEGEND）達成。「🎯 目標」ボタンの「📋 次にやること」に、建物の基本・次の★で足りないもの・目標・物語のヒントがまとまっています。</p>
+      <p>「ビジネス街」: 駅前にオフィスビルを建てる。朝と昼のラッシュに備えてエレベーターと地下鉄駅を、働く人のために社員食堂・託児所・ジムを。四半期ごとの景気（HUD に 📈好況／📉不況）にも注意。★5 で本社フロア（40F以上）の移転式典が成功すると「街のランドマーク」（LANDMARK）。</p>
+      ${this.helpStarHtml()}
       <h3>事件が起きたら</h3>
       <p>お知らせ（予告）では速度は変わりません。事件が始まると「見に行きますか？」と聞かれ、「📍 見に行く」で等速になって現場へ移動します。火災・爆破予告では「答えたあと現場を見に行く（等速）」にチェックしておくと、答えたあと現場へ移動します。</p>
       <h3>はじめの一歩</h3>

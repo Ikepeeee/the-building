@@ -28,6 +28,9 @@ export const PanelMixin = {
     if (o.noisy) out.push({ label: '騒音（近くの飲食店・映画館など）', level: 'bad' });
     if (o.garbageBad) out.push({ label: this.garbageProblem() === 'none' ? 'ごみが溜まっている（ごみ集積所がない）' : 'ごみが溜まっている（集積所が満杯）', level: 'bad' });
     if (o.parkingShort > 0) out.push({ label: `駐車場がない（${o.parkingShort}台不足）`, level: 'bad' });
+    if (o.daycareShort > 0) out.push({ label: `託児所がない（${o.daycareShort}人分）`, level: 'bad' });
+    else if (o.kids > 0) out.push({ label: `託児所に預けられる（${o.kids}人）`, level: 'good' });
+    if (o.lunchToday > 0) out.push({ label: '社員食堂で昼食', level: 'good' });
     if (this.medShortRecent(o)) out.push({ label: '医療センターが足りない', level: 'bad' });
     else if (o.needsParking > 0) out.push({ label: `駐車場 ${o.needsParking}台 確保`, level: 'good' });
     if (HOTEL.has(o.type)) {
@@ -96,10 +99,15 @@ export const PanelMixin = {
       actions.push({ id: 'cfg:rush', label: cfg.rush ? 'ラッシュ運転をやめる' : 'ラッシュ運転にする', cost: 0, enabled: true, danger: false });
       actions.push({ id: 'cfg:door', label: `ドアを${DOOR_TEXT[DOOR_NEXT[cfg.door]]}にする`, cost: 0, enabled: true, danger: false });
       actions.push({ id: 'cfg:speed', label: cfg.speed === 2 ? '標準モーターに戻す' : '高速モーター（維持費2倍）', cost: 0, enabled: true, danger: false });
-    } else if (o.type === 'office') {
-      subtitle = o.brand ? `オフィス・${where}` : `${where}・空室（入居者募集中）`;
+    } else if (o.type === 'office' || o.type === 'bigOffice') {
+      subtitle = o.brand ? `${T.name}・${where}` : `${where}・空室（入居者募集中）`;
       stats.push(['在室', `${o.inCount} / ${T.cap}人`]);
-      stats.push(['賃料', `${fmtMoney(T.rent)}/平日`]);
+      const rm = this.scenarioDef ? this.rentMul() : 1;
+      stats.push(['賃料', `${fmtMoney(Math.round(T.rent * rm))}/平日`]);
+      if (o.kids) stats.push(['子育て中', `${o.kids}人${o.daycareShort ? `（${o.daycareShort}人 託児所なし）` : ''}`]);
+    } else if (o.type === 'daycare') {
+      const kids = this.officeList().reduce((n, of) => n + of.members.filter((p) => p.daycare === o).length, 0);
+      stats.push(['預かり', `${kids} / ${T.cap}人`]);
     } else if (o.type === 'condo') {
       subtitle = o.brand ? `マンション・${where}` : `${where}・販売中`;
       stats.push(['在宅', `${o.inCount} / ${T.cap}人`]);
