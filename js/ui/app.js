@@ -1,5 +1,5 @@
 // アプリ本体: ゲームループ・sim と renderer の接続・ツール・セーブの流れ
-import { TYPES, W, MIN_F, MAX_F, FLOOR_H, TILE_W, GAME_MIN_PER_SEC, fmtMoney, floorName, screenToWorld } from '../sim/constants.js';
+import { TYPES, SAVE_KEY, W, MIN_F, MAX_F, FLOOR_H, TILE_W, GAME_MIN_PER_SEC, fmtMoney, floorName, screenToWorld } from '../sim/constants.js';
 import { UI_SPEEDS, SPEED_ONE } from './speeds.js';
 import { Camera } from './camera.js';
 import { Input, isDragTool } from './input.js';
@@ -19,6 +19,8 @@ import { Minimap } from './minimap.js';
 import { Ambience } from './ambience.js';
 import { Perf } from './perf.js';
 import { TRANSPORT_TYPES } from '../sim/constants.js';
+import { SIM as SIM_RULES } from '../sim/rules.js';
+const GUARD_RANGE = (SIM_RULES && SIM_RULES.GUARD_RANGE) || 15;
 
 const TRANSPORT_SET = new Set(TRANSPORT_TYPES);
 // ツールのヒントで、施設の説明の代わりに出す文
@@ -108,13 +110,43 @@ export class App {
     sim.on('star', mine((s) => { if (!this.restoring && this.started) this.dialogs.enqueue({ type: 'star', star: s.star }); }));
     sim.on('scenario', mine((d) => {
       if (this.restoring || !this.started) return;
-      if (d.kind === 'clear' || d.kind === 'fail' || d.kind === 'legend' || d.kind === 'landmark') this.calmSpeed();
+      const end = d.kind === 'clear' || d.kind === 'fail' || d.kind === 'legend' || d.kind === 'landmark';
+      // クリア・失敗・最終目標の画面は、そのシナリオのプレイで1回だけ。
+      // 同じ節目の2行目以降（別の人の台詞）は、ふつうの会話として続けて出す
+      if (end && !this.endOnce(d.kind === 'legend' || d.kind === 'landmark' ? 'tower' : d.kind)) {
+        if (d.text) this.dialogs.enqueue({ type: 'scenario', data: { ...d, kind: 'story' } });
+        return;
+      }
+      if (end) this.calmSpeed();
       // 伝説のリゾート（TOWER 相当）は 'tower' と同じ枠で1回だけ出す
       if (d.kind === 'legend' || d.kind === 'landmark') { this.dialogs.enqueue({ type: 'tower', data: d }); return; }
       this.dialogs.enqueue({ type: 'scenario', data: d });
     }));
-    sim.on('tower', mine((d) => { if (!this.restoring && this.started) { this.calmSpeed(); this.dialogs.enqueue({ type: 'tower', data: d }); } }));
+    sim.on('tower', mine((d) => {
+      if (this.restoring || !this.started) return;
+      if (!this.endOnce('tower')) { if (d && d.text) this.dialogs.enqueue({ type: 'scenario', data: { ...d, kind: 'story' } }); return; }
+      this.calmSpeed(); this.dialogs.enqueue({ type: 'tower', data: d });
+    }));
     sim.on('sound', mine((s) => { this.soundFlag = true; if (!this.restoring) this.sound.play(s.name); }));
+  }
+
+  /**
+   * 終わりの画面（clear / fail / tower）をこのプレイで初めて出すなら true（記録して以後は false）。
+   * プレイの識別は シナリオ id＋sim.seed（セーブして読み直しても同じ）。localStorage に残す
+   */
+  endOnce(kind) {
+    const sim = this.sim;
+    const id = `${(sim.scenario && sim.scenario.id) || 'free'}|${sim.seed}|${kind}`;
+    const KEY = SAVE_KEY + '.endShown';
+    let m = {};
+    try { m = JSON.parse(storage.get(KEY) || '{}') || {}; } catch { m = {}; }
+    if (m[id]) return false;
+    m[id] = Date.now();
+    // 古いものから捨てる（最大50件）
+    const ks = Object.keys(m);
+    if (ks.length > 50) ks.sort((a, b) => m[a] - m[b]).slice(0, ks.length - 50).forEach((k) => delete m[k]);
+    storage.set(KEY, JSON.stringify(m));
+    return true;
   }
 
   setSim(sim) {
@@ -349,6 +381,7 @@ export class App {
     this.input.update(dt);
     this.cam.update(now);
     this.updateNightFF();
+    if (this.started && now - (this.unreachAt || 0) > 1500) { this.unreachAt = now; this.checkUnreachable(); }
     this.updateFollow(dt);
 
     const spd = this.effectiveSpeed();
@@ -402,6 +435,7 @@ export class App {
         hover: this.started && this.input.lastType === 'mouse' ? this.hover : null,
         nowMs: now,
       });
+      this.updateCoverBand();
     } catch (e) {
       this.reportError(e, 'renderer.render');
     }
@@ -595,12 +629,15 @@ export class App {
 
   evalGhost(tool, p, type) {
     let r = null;
-    try { r = this.sim.check(tool, p); } catch (e) { this.reportError(e, 'sim.check'); }
+    try { r = tool === 'bulldoze' ? this.bulldozeCheck(p) : this.sim.check(tool, p); } catch (e) { this.reportError(e, 'sim.check'); }
     if (!r || !r.ghost) return null;
-    let label;
-    if (r.ok) label = tool === 'bulldoze' ? (r.cost ? `撤去 ${fmtMoney(r.cost)}` : '撤去') : fmtMoney(r.cost || 0);
-    else label = r.reason || '置けません';
-    return { ...r.ghost, type: type || (tool === 'bulldoze' ? undefined : tool), ok: !!r.ok, label, res: r };
+    let label, warn = '';
+    if (r.ok) {
+      label = tool === 'bulldoze' ? (r.cost ? `撤去 ${fmtMoney(r.cost)}` : '撤去') : fmtMoney(r.cost || 0);
+      // 置けるが、ロビーから行けない場所（警告だけ。建設は止めない）
+      if (tool !== 'bulldoze' && this.unreachableAt(tool, p)) { warn = 'ロビーから行けません'; label += ' ⚠ ロビーから行けない'; }
+    } else label = r.reason || '置けません';
+    return { ...r.ghost, type: type || (tool === 'bulldoze' ? undefined : tool), ok: !!r.ok, label, res: r, warn };
   }
 
   /** マウスのホバー（PC のゴースト表示） */
@@ -679,6 +716,51 @@ export class App {
   }
 
   /**
+   * 警備の担当範囲。o を渡すとその警備室の範囲（階 ±GUARD_RANGE。ロビーから行けず無効なら inactive）、
+   * o が null ならビル全体の範囲（sim.securityCoverage() があるときだけ）
+   */
+  securityRanges(o) {
+    const sim = this.sim;
+    const lo0 = sim.minFloor ?? MIN_F;
+    const clampR = (r) => ({ ...r, lo: Math.max(lo0, r.lo), hi: Math.min(MAX_F, r.hi) });
+    let cov = null;
+    try { if (typeof sim.securityCoverage === 'function') cov = sim.securityCoverage() || []; } catch { cov = null; }
+    if (!o) return cov ? cov.map(clampR) : [];
+    if (o.type !== 'security') return [];
+    const inactive = !!cov && !cov.some((r) => r.lo <= o.f && o.f <= r.hi);
+    return [clampR({ lo: o.f - GUARD_RANGE, hi: o.f + GUARD_RANGE, inactive })];
+  }
+
+  /** 警備室を選んでいる間、担当範囲を半透明の帯で示す（キャンバスの上の DOM） */
+  updateCoverBand() {
+    const o = this.started && this.selectedId != null ? this.sim.objs.get(this.selectedId) : null;
+    const show = !!(o && o.type === 'security');
+    let el = this.coverEl;
+    if (!show) { if (el && !el.hidden) el.hidden = true; return; }
+    if (!el) {
+      el = this.coverEl = document.createElement('div');
+      el.id = 'cover-band';
+      el.innerHTML = '<span></span>';
+      this.canvas.parentElement.append(el);
+    }
+    const rg = this.securityRanges(o)[0];
+    if (!rg) { el.hidden = true; return; }
+    const v = this.cam.view, z = v.zoom;
+    const top = (-(rg.hi + 1) * FLOOR_H - v.y) * z, bot = (-rg.lo * FLOOR_H - v.y) * z;
+    const r = this.canvas.getBoundingClientRect(), pr = this.canvas.parentElement.getBoundingClientRect();
+    const key = `${Math.round(top)}|${Math.round(bot)}|${rg.lo}|${rg.hi}|${rg.inactive ? 1 : 0}|${Math.round(r.top - pr.top)}`;
+    el.hidden = false;
+    if (el.dataset.k === key) return;
+    el.dataset.k = key;
+    el.style.left = `${r.left - pr.left}px`;
+    el.style.width = `${r.width}px`;
+    el.style.top = `${r.top - pr.top + top}px`;
+    el.style.height = `${Math.max(2, bot - top)}px`;
+    el.firstChild.textContent = `🛡 警備の担当範囲 ${floorName(rg.lo)}〜${floorName(rg.hi)}${rg.inactive ? '（ロビーから行けないため出動できません）' : ''}`;
+    el.classList.toggle('inactive', !!rg.inactive);
+  }
+
+  /**
    * 撤去で実際に消えるもの（sim の _planBulldoze と同じ順: 範囲に移動手段があれば移動手段だけ、無ければ施設）。
    * 確認ダイアログと確定バーはこの一覧を出す（表示と結果を一致させる）
    */
@@ -686,16 +768,104 @@ export class App {
     const sim = this.sim;
     const f = p.f | 0;
     const a = Math.max(0, Math.min(p.x, p.x2 ?? p.x)), b = Math.min(W - 1, Math.max(p.x, p.x2 ?? p.x));
-    const pick = (layer) => {
-      const ids = new Set();
-      for (let x = a; x <= b; x++) { let c = 0; try { c = layer(f, x); } catch { c = 0; } if (c > 0) ids.add(c); }
-      return [...ids].map((id) => sim.objs.get(id)).filter(Boolean);
-    };
     const tcell = typeof sim.tcell === 'function' ? (ff, x) => sim.tcell(ff, x) : (ff, x) => (sim.tgrid && sim.tgrid[ff] ? sim.tgrid[ff][x] : 0);
     const cell = typeof sim.cell === 'function' ? (ff, x) => sim.cell(ff, x) : (ff, x) => (sim.grid && sim.grid[ff] ? sim.grid[ff][x] : 0);
-    const transports = pick(tcell);
-    if (transports.length) return { list: transports, transports: true, rest: pick(cell).length };
-    return { list: pick(cell), transports: false, rest: 0 };
+    // エレベーターのピット（lo−1）・機械室（hi+1）のマスは、見た目にはエレベーターが無いので撤去の対象にしない。
+    // その列を飛ばして、残りの区間ごとに sim の撤去をかける（区間ごとに「移動手段があれば移動手段、無ければ施設」）
+    const isPit = (x) => {
+      const c = tcell(f, x);
+      if (!(c > 0)) return false;
+      const o = sim.objs.get(c);
+      return !!o && o.lo != null && o.hi != null && (f < o.lo || f > o.hi);
+    };
+    const segments = [];
+    let s0 = null;
+    for (let x = a; x <= b + 1; x++) {
+      const ok = x <= b && !isPit(x);
+      if (ok && s0 === null) s0 = x;
+      if (!ok && s0 !== null) { segments.push({ f, x: s0, x2: x - 1 }); s0 = null; }
+    }
+    const list = [], seen = new Set();
+    let transports = false, rest = 0;
+    for (const sg of segments) {
+      const pick = (layer) => {
+        const ids = new Set();
+        for (let x = sg.x; x <= sg.x2; x++) { let c = 0; try { c = layer(f, x); } catch { c = 0; } if (c > 0) ids.add(c); }
+        return [...ids].map((id) => sim.objs.get(id)).filter(Boolean);
+      };
+      const tr = pick(tcell);
+      const got = tr.length ? tr : pick(cell);
+      if (tr.length) { transports = true; rest += pick(cell).length; }
+      for (const o of got) if (!seen.has(o.id)) { seen.add(o.id); list.push(o); }
+    }
+    const whole = segments.length === 1 && segments[0].x === a && segments[0].x2 === b;
+    return { list, transports, rest, segments, whole, pitOnly: !segments.length };
+  }
+
+  /** 撤去を実行（ピット・機械室の列を避けて区間ごとに） */
+  bulldozeBuild(p) {
+    const t = this.bulldozeTargets(p);
+    if (t.whole) return this.sim.build('bulldoze', p);
+    if (!t.segments.length) return { ok: false, reason: 'エレベーターのピット・機械室の部分です（エレベーターはシャフトの階で撤去してください）' };
+    let ok = false, reason = '';
+    for (const sg of t.segments) { const r = this.sim.build('bulldoze', sg); if (r && r.ok) ok = true; else if (r) reason = r.reason || reason; }
+    return ok ? { ok: true, cost: 0 } : { ok: false, reason: reason || '何もありません' };
+  }
+
+  /** 撤去のゴースト判定（ピット・機械室を避けた区間で sim.check） */
+  bulldozeCheck(p) {
+    const t = this.bulldozeTargets(p);
+    if (t.whole) return this.sim.check('bulldoze', p);
+    const a = Math.min(p.x, p.x2 ?? p.x), b = Math.max(p.x, p.x2 ?? p.x);
+    const ghost = { x: a, w: b - a + 1, f: p.f, h: 1 };
+    if (!t.segments.length) return { ok: false, reason: 'エレベーターのピット・機械室です', cost: 0, ghost };
+    let ok = false, reason = '';
+    for (const sg of t.segments) { const r = this.sim.check('bulldoze', sg); if (r && r.ok) ok = true; else if (r) reason = r.reason || reason; }
+    return { ok, reason: ok ? '' : reason || '何もありません', cost: 0, ghost };
+  }
+
+  /**
+   * その場所の施設にロビー（出入口）から行けるか（行けないなら true）。
+   * 施設（フロアの上に置くもの）だけ見る。まだフロアが無い場所（区画が無い）では判定しない
+   */
+  unreachableAt(tool, p) {
+    const sim = this.sim, t = TYPES[tool];
+    if (!t || !p || tool === 'lobby' || tool === 'floor' || tool === 'bridge' || t.cat === 'transport' || t.drag) return false;
+    if (typeof sim.entranceDist !== 'function' || typeof sim.nodeOf !== 'function') return false;
+    try {
+      if (typeof sim.noVisit === 'function' && sim.noVisit({ type: tool })) return false;
+      if (!(sim.entrances && sim.entrances.length)) return false; // ロビーがまだ無いうちは言わない
+      const f = p.f | 0, x = (p.x | 0) + (t.w || 1) / 2;
+      if (typeof sim.ensureGraph === 'function') sim.ensureGraph();
+      if (sim.nodeOf(f, x) < 0) {
+        // まだフロアの無い場所: 建てるとフロアになる。両隣のフロアのどちらかがロビーから行ければ OK
+        if (f === 0) return false;
+        const L = (p.x | 0) - 1, R = (p.x | 0) + (t.w || 1);
+        const ok = (xx) => xx >= 0 && xx < W && sim.nodeOf(f, xx + 0.5) >= 0 && sim.entranceDist(f, xx + 0.5) < Infinity;
+        return !(ok(L) || ok(R));
+      }
+      return sim.entranceDist(f, x) === Infinity;
+    } catch { return false; }
+  }
+
+  /**
+   * 建物の変化で「ロビーから行けない」施設が新しく出たら、1件ずつ目立つお知らせを出す
+   * （フロアの切れ目で左右の施設が孤立したときなど）。sim の o.unreachable を見る
+   */
+  checkUnreachable() {
+    const sim = this.sim;
+    if (!sim || !sim.facs || sim.revision === this.unreachRev) return;
+    this.unreachRev = sim.revision;
+    try { if (typeof sim.ensureGraph === 'function') sim.ensureGraph(); } catch { return; }
+    const seen = this.unreachSeen || (this.unreachSeen = new Set());
+    const fresh = [];
+    for (const o of sim.facs) {
+      if (o.unreachable) { if (!seen.has(o.id)) { seen.add(o.id); fresh.push(o); } } else seen.delete(o.id);
+    }
+    if (!fresh.length || this.restoring) return;
+    const o = fresh[0];
+    const name = TYPES[o.type]?.name || '施設';
+    this.toasts.show({ text: `${floorName(o.f)}の${name}${fresh.length > 1 ? ` ほか${fresh.length - 1}件` : ''}にロビーから行けません（フロアや移動手段でつないでください）`, kind: 'bad', f: o.f, x: o.x + o.w / 2 });
   }
 
   /** 撤去の一覧の文（「エレベーター・スカイラウンジ」など） */
@@ -1090,7 +1260,7 @@ export class App {
   doBuild(tool, p) {
     let r = null;
     this.withSoundCheck(() => {
-      try { r = this.sim.build(tool, p); } catch (e) { this.reportError(e, 'sim.build'); r = { ok: false, reason: 'エラーが発生しました' }; }
+      try { r = tool === 'bulldoze' ? this.bulldozeBuild(p) : this.sim.build(tool, p); } catch (e) { this.reportError(e, 'sim.build'); r = { ok: false, reason: 'エラーが発生しました' }; }
       if (!r) return null;
       if (r.ok) return tool === 'bulldoze' ? 'bulldoze' : 'build';
       return 'error';
@@ -1101,6 +1271,7 @@ export class App {
       this.updateConfirmBar();
       this.toolbar.update();
       if (this.hover && this.input.lastType === 'mouse') this.hoverAt(this.hover);
+      if (this.unreachableAt(tool, p)) this.toasts.show({ text: 'この施設にはロビーから行けません（フロアや移動手段でつないでください）', kind: 'bad' });
       if (this.firstBuildTip === undefined && tool === 'lobby') {
         this.firstBuildTip = true;
         this.toasts.show({ text: '次はフロアを上に伸ばし、エレベーターでつなぎましょう', kind: 'info' });
@@ -1168,9 +1339,10 @@ export class App {
       cb.desc.textContent = `${fac}件の施設${fl ? `・フロア${fl}か所` : ''}をまとめて建てます`;
       cb.notes.textContent = this.copy.xFree ? '横にも動かせます' : '横の位置はコピー元と同じ（↔ で解除）';
     } else {
-      cb.cost.textContent = pd.ghost.label || '';
+      cb.cost.textContent = (pd.ghost.label || '').replace(' ⚠ ロビーから行けない', '');
       cb.desc.textContent = pd.tool === 'bulldoze' ? this.bulldozePendingText(pd.p) : (HINT_DESC[pd.tool] || (t && t.desc) || '');
-      cb.notes.textContent = t ? placementNotes(t).join('・') : '';
+      cb.notes.textContent = (pd.ghost.warn ? `⚠ ${pd.ghost.warn}（つないでから使えます）・` : '') + (t ? placementNotes(t).join('・') : '');
+      cb.notes.classList.toggle('warn', !!pd.ghost.warn);
     }
     cb.copyBox.hidden = !copy;
     if (copy) {

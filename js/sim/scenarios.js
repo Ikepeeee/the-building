@@ -46,8 +46,9 @@ export const SCENARIOS = [
       2: { visitors: 300, types: ['umiNoIe'] },
       3: { visitors: 800, types: ['security', 'onsen'], anyOf: [{ types: ['terraceCafe', 'beerGarden'], label: '屋外レストラン（テラスカフェかビアガーデン）' }] },
       4: { visitors: 2000, types: ['aquarium', 'nightPool'], counts: [{ type: 'hotelFamily', n: 10 }], vip: true },
-      // ★5 の来訪者は30日平均。目標は月ごと（観光シーズンは高く、冬は低め。冬でも水族館・遊園地・スカイラウンジがあれば届く）
-      5: { visitors30: { 1: 3000, 2: 3000, 3: 3300, 4: 3800, 5: 4300, 6: 5000, 7: 7000, 8: 7000, 9: 7000, 10: 7000, 11: 6500, 12: 5200 }, types: ['amusement', 'skyLounge'], counts: [{ type: 'cottage', n: 4, unit: '棟' }], review30: 4.5 },
+      // ★5 の来訪者は30日平均。目標は「その30日の各日の目標（月ごと）の平均」なので、月の変わり目で跳ねない。
+      // 観光シーズンは高く、冬は低め（冬でも水族館・遊園地・スカイラウンジ・温泉があれば届く）
+      5: { visitors30: { 1: 2600, 2: 2600, 3: 2800, 4: 3200, 5: 3600, 6: 4200, 7: 6000, 8: 6000, 9: 7000, 10: 7000, 11: 5000, 12: 3800 }, types: ['amusement', 'skyLounge'], counts: [{ type: 'cottage', n: 4, unit: '棟' }], review30: 4.5 },
       6: { types: ['seaChapel'], wedding: true },
     },
     // 季節だけ営業する店（月）
@@ -55,7 +56,7 @@ export const SCENARIOS = [
     // 目玉施設: 人口や季節に関係なく観光客を呼ぶ（1時間・1施設あたり）
     // （来訪者は連れの人数で数えるので、組の数で書く。家族連れが多い施設ほど1組の人数が多い）
     attractions: {
-      aquarium: { rate: 12, season: false }, umiNoIe: { rate: 2.5, season: true }, onsen: { rate: 2, season: true }, amusement: { rate: 15, season: false },
+      aquarium: { rate: 12, season: false }, umiNoIe: { rate: 2.5, season: true }, onsen: { rate: 3, season: true }, amusement: { rate: 15, season: false },
       nightPool: { rate: 4, season: true }, skyLounge: { rate: 4, season: false, allYear: true },
     },
     // 水族館のイルカショー（1日4回。ショーの前に観客が集まる）
@@ -71,16 +72,17 @@ export const SCENARIOS = [
     // リゾートの維持費（1日）。★4 からかかり、★5 で少し上がる（★ごとの倍率 byStar）
     // base は浜の監視・清掃・宣伝、rooms は客室1室ごと（種類別）、types は施設ごと。季節で休業中の施設はかからない
     upkeep: {
-      byStar: { 1: 0, 2: 0, 3: 0, 4: 1.0, 5: 1.25 }, base: 20000,
-      rooms: { hotelSingle: 150, hotelTwin: 250, hotelFamily: 400, hotelSuite: 1200, cottage: 800 },
-      types: { aquarium: 20000, nightPool: 6000, amusement: 25000, skyLounge: 6000, onsen: 6000, umiNoIe: 1500, terraceCafe: 1500, beerGarden: 1500, seaChapel: 10000 },
+      byStar: { 1: 0, 2: 0, 3: 0, 4: 1.0, 5: 1.5 }, base: 80000,
+      rooms: { hotelSingle: 300, hotelTwin: 450, hotelFamily: 700, hotelSuite: 2000, cottage: 1200 },
+      types: { aquarium: 32000, nightPool: 6000, amusement: 38000, skyLounge: 10000, onsen: 8000, umiNoIe: 1500, terraceCafe: 1500, beerGarden: 1500, seaChapel: 10000 },
     },
     // 同じ種類の目玉施設を重ねたときの効き目の落ち方（i 番目は 1/(1 + sameKind×i)）。海の家を並べるだけでは伸びない
-    sameKind: { drop: 0.5, types: ['aquarium', 'amusement', 'skyLounge', 'nightPool', 'umiNoIe'], free: { umiNoIe: 2 } },
+    // 水族館・遊園地は 0.3 で、3〜4つまでは十分に効く
+    sameKind: { drop: 0.5, dropBy: { aquarium: 0.3, amusement: 0.3 }, types: ['aquarium', 'amusement', 'skyLounge', 'nightPool', 'umiNoIe'], free: { umiNoIe: 2 } },
     // 火災: 大きな施設（幅×高さが area 以上）は焼け落ちず、修理費（建設費の repair）で済む。次の火災までの日数
-    fire: { area: 48, repair: 0.25, gap: [35, 21] },
+    fire: { area: 24, repair: 0.25, gap: [35, 21] },
     // オフシーズン（11〜3月）は、季節に関係ない目玉施設（水族館・遊園地・スカイラウンジ）の客足も鈍る
-    offSeason: { months: [11, 12, 1, 2, 3], mul: 0.9 },
+    offSeason: { months: [11, 12, 1, 2, 3], mul: 1.0 },
     // 宿泊客の期待は★とともに上がる（★3 から、★1つごとに）
     expectations: { from: 4, plain4: 0.1, stress: 4, wait: 0.5 },
     deadlineDays: 120,
@@ -209,7 +211,7 @@ export const SCENARIOS = [
       { key: 'star4', label: '★4', hint: '来訪者 2,000人・水族館・屋外プール・ファミリールーム10室・VIP の高評価で★4' },
       { key: 'firstAmusement', label: '観覧車', hint: '遊園地を建てると、観覧車で…？' },
       { key: 'firstLounge', label: 'スカイラウンジ', hint: '20F以上にスカイラウンジを建てると、二人で夜景を…？（★5 の条件）' },
-      { key: 'star5', label: '★5', hint: '30日平均の来訪者（月ごとの目標。冬は3,000人）・遊園地・スカイラウンジ・コテージ4棟・直近30日のレビュー★4.5で★5。冬は客足が鈍り、維持費も重くなる' },
+      { key: 'star5', label: '★5', hint: '30日平均の来訪者（目標は季節で変わる。冬は2,600人）・遊園地・スカイラウンジ・コテージ4棟・直近30日のレビュー★4.5で★5。冬は客足が鈍り、維持費も重くなる' },
       { key: 'chapelBuilt', label: '海のチャペル', hint: '30F以上に海のチャペルを建てる' },
       { key: 'legend', label: '結婚式', hint: 'プロポーズ（★5）からひと月の準備のあと、土日の夕方にロビーからチャペルまで二人を送り届ける。直近30日のレビューが★4.5を下回ると延期' },
     ],
@@ -228,14 +230,18 @@ export const SCENARIOS = [
     vipLabel: 'VIP（投資家の視察）の高評価',
     stars: {
       2: { workers: 500 },
-      3: { workers: 1500, types: ['cafeteria', 'security'] },
-      4: { workers: 3500, types: ['daycare', 'gym', 'conference'], vip: true },
-      // ★5 のオフィスの評価は直近30日の平均（毎晩の記録）
-      5: { workers: 7500, counts: [{ type: 'bigOffice', n: 8 }], officeRating30: 2.6 },
+      3: { workers: 1500, types: ['cafeteria', 'security', 'coworking'] },
+      4: { workers: 3500, types: ['daycare', 'gym', 'conference', 'metro'], vip: true },
+      // ★5 のオフィスの評価は直近30日の平均（毎晩の記録）。国際会議を1回以上開いていること
+      5: { workers: 7500, counts: [{ type: 'bigOffice', n: 8 }], officeRating30: 2.6, intlConf: true },
       6: { types: ['headquarters'], wedding: true },
     },
     // 需要の倍率（オフィスはとても高い、マンションは低い、ホテルは出張のシングルだけ高め）
-    demand: { office: 2.5, bigOffice: 2.0, condo: 0.4, hotel: 0.7, hotelSingle: 1.3 },
+    demand: { office: 1.8, bigOffice: 1.6, condo: 0.4, hotel: 0.7, hotelSingle: 1.3 },
+    // 入居の立ち上がり: 1日に新しく決まるオフィスは、空き区画のうち最大この割合（翌日に全部埋まらない）
+    fillRate: 0.25,
+    // 地下鉄駅があると通勤が便利になり、オフィスの入居が増える
+    metroTenancy: 1.2,
     // オフィスの賃料の基準（駅前は競合が多く、相場は低め）
     rentBase: 0.75,
     // 飲食は平日の昼に混み、休日は外の客が少ない
@@ -251,7 +257,7 @@ export const SCENARIOS = [
       effects: {
         boom: { tenancy: 1.4, rent: 1.1, visitors: 1.2, badDays: 3, fairLeave: 0 },
         normal: { tenancy: 1, rent: 1, visitors: 1, badDays: 2, fairLeave: 0 },
-        recession: { tenancy: 0.35, rent: 0.8, visitors: 0.6, badDays: 1, fairLeave: 0.05 },
+        recession: { tenancy: 0.5, rent: 0.8, visitors: 0.6, badDays: 1, fairLeave: 0.03, goodLeave: 0.005 },
       },
     },
     // ビルの運営費（平日1日）: 建てたオフィス1区画ごとの清掃・警備・設備（空室でもかかる）。ビルが高いほど上がる（× (1 + 最上階/size)）。
@@ -262,20 +268,26 @@ export const SCENARIOS = [
     // 福利厚生（社員食堂・託児所・ジム）の種類の数ごとの、オフィスの賃料と入居の倍率
     welfare: { rent: { 2: 1.1, 3: 1.2 }, tenancy: { 2: 1.15, 3: 1.3 } },
     // 託児所: 子育て中のワーカーの割合と、1室の定員
-    daycare: { share: 0.2, cap: 20 },
+    daycare: { share: 0.09, cap: 40 },
+    // 社員食堂1室で1日に出せる昼食の数（超えると外の店へ）
+    cafeteriaMeals: 150,
+    // カンファレンスセンターの来場者（平日1日あたり）が多いほど、オフィスの評価が少し上がる（ビジネス街の格）
+    conferenceBonus: { per: 300, max: 3 },
+    // コワーキングの利用者がいると、小さなオフィスの入居が増える（起業の街）
+    coworkingTenancy: 1.1,
     // 外から来る人（平日だけ。1時間・1施設あたり）
     businessVisitors: { coworking: { rate: 3, hours: [9, 18] }, conference: { rate: 30, hours: [9, 17] } },
     // 国際会議: 平日にときどき（前回から minGap 日以上あけて）。その日はカンファレンスの客が mul 倍
     intlConference: { chance: 0.06, minGap: 14, mul: 4 },
     // 本社の移転式典: 本社フロアが建った翌週の平日10時。全員のストレスが stress 未満で着けば成功
-    // 朝の通勤ラッシュのさなか（9時）に始まり、30分以内に全員がストレス 40 未満で着けば成功
-    wedding: { venue: 'headquarters', hour: 9, minutes: 30, ending: 'landmark', weekday: true, people: 8, stress: 40, label: '本社の移転式典の成功' },
+    // 朝の通勤ラッシュのさなか（8:40）に始まり、20分以内に全員がストレス 25 未満で着けば成功（社長たちも通勤客と同じ列に並ぶ）
+    wedding: { venue: 'headquarters', hour: 8, minute: 40, minutes: 20, ending: 'landmark', weekday: true, people: 8, stress: 25, label: '本社の移転式典の成功' },
     deadlineDays: 120,
     gradeRule: [{ days: 60, grade: 3 }, { days: 90, grade: 2 }, { days: 120, grade: 1 }],
     fail: { money: -1000000, days: 7 },
     goals: [
-      { id: 'workers', label: 'オフィスワーカー', metric: 'workers', target: 2000, unit: '人' },
-      { id: 'rent', label: '平日1日の賃料収入（直近5営業日の平均）', metric: 'weekdayRent5', target: 1200000, unit: '$' },
+      { id: 'workers', label: 'オフィスワーカー', metric: 'workers', target: 3000, unit: '人' },
+      { id: 'rent', label: '平日1日の賃料収入（直近5営業日の平均）', metric: 'weekdayRent5', target: 1800000, unit: '$' },
       { id: 'rating', label: 'オフィスの平均評価（良い3・普通2・悪い1）', metric: 'officeRating', target: 2.0, unit: '', digits: 1 },
     ],
     story: {
@@ -284,7 +296,7 @@ export const SCENARIOS = [
         { speaker: '大門さん', text: '守衛の大門です。朝の8時半のエレベーターホールは戦場ですよ。お手並み拝見といきましょう。' },
       ] },
       firstOffice: { title: '最初の入居者', lines: [
-        { speaker: '早瀬 蒼', text: '早瀬です！ 社員3人のベンチャーですけど、ここから大きくなります。よろしくお願いします！' },
+        { speaker: '早瀬 蒼', text: '早瀬です！ 社員6人のベンチャーですけど、ここから大きくなります。よろしくお願いします！' },
         { speaker: '霧島 遥', text: '最初の入居者が早瀬さんでよかった。にぎやかになりそうね。' },
       ] },
       firstJam: { title: '朝のエレベーターホール', lines: [
@@ -327,7 +339,7 @@ export const SCENARIOS = [
         { speaker: '霧島 遥', text: '条件は40F以上の本社フロア。最後の大仕事です。' },
       ] },
       hqBuilt: { title: '本社フロア', lines: [
-        { speaker: '大門さん', text: '来週の月曜9時、社長が一行でロビーから本社フロアへ上がるそうです。' },
+        { speaker: '大門さん', text: '次の月曜の8時40分、社長が一行でロビーから本社フロアへ上がるそうです。' },
         { speaker: '大門さん', text: 'よりによって朝のラッシュのど真ん中。急行か、専用のカゴが要りますな。' },
       ] },
       landmark: { title: '街のランドマーク', lines: [
@@ -351,15 +363,15 @@ export const SCENARIOS = [
       { key: 'firstJam', label: '朝のラッシュ', hint: '平日の朝8時〜9時半は通勤ラッシュ。エレベーターが詰まると、守衛の大門さんが…？' },
       { key: 'star2', label: '★2', hint: 'オフィスワーカー 500人で★2' },
       { key: 'firstCafeteria', label: '社員食堂', hint: '★2 で社員食堂。昼のラッシュを吸収する' },
-      { key: 'star3', label: '★3', hint: 'ワーカー 1,500人・社員食堂・警備室で★3' },
+      { key: 'star3', label: '★3', hint: 'ワーカー 1,500人・社員食堂・警備室・コワーキングで★3' },
       { key: 'firstDaycare', label: '託児所', hint: '託児所を建てると、早瀬に知らせが…？' },
       { key: 'firstRecession', label: '不況', hint: '四半期ごとの景気に注意。不況では評価の悪いオフィスから退去が出る' },
       { key: 'conference', label: '国際会議', hint: 'カンファレンスセンターでは、ときどき国際会議が開かれる' },
-      { key: 'star4', label: '★4', hint: 'ワーカー 3,500人・託児所・ジム・カンファレンスセンター・投資家の視察（スイートに泊まる）で★4' },
+      { key: 'star4', label: '★4', hint: 'ワーカー 3,500人・託児所・ジム・カンファレンスセンター・地下鉄駅・投資家の視察（スイートに泊まる）で★4' },
       { key: 'firstBigOffice', label: '大企業', hint: '大型オフィスに大企業を迎える（評価が厳しい）' },
-      { key: 'star5', label: '★5', hint: 'ワーカー 7,500人・大型オフィス8室・直近30日のオフィスの平均評価「良い」で★5。ビルの運営費と景気に注意' },
+      { key: 'star5', label: '★5', hint: 'ワーカー 7,500人・大型オフィス8室・直近30日のオフィスの平均評価「良い」・国際会議の開催で★5。ビルの運営費と景気に注意' },
       { key: 'hqBuilt', label: '本社フロア', hint: '40F以上に本社フロアを建てると、翌週に移転式典' },
-      { key: 'landmark', label: '移転式典', hint: '平日の朝9時（通勤ラッシュのさなか）、社長たちを30分以内にロビーから本社フロアまで疲れさせずに送り届ける' },
+      { key: 'landmark', label: '移転式典', hint: '平日の朝8:40（通勤ラッシュのさなか）、社長たちを20分以内にロビーから本社フロアまで疲れさせずに送り届ける' },
     ],
   },
 ];

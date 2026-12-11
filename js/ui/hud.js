@@ -92,12 +92,12 @@ export class Hud {
       this.upSig = usig; this.upAt = now;
       let up = null;
       try { up = upkeepBreakdown(sim); } catch (e) { up = null; }
-      const tip = up && up.total ? `今夜の維持費 ${fmtMoney(up.total)}\n` + up.rows.concat(up.scn ? up.scn.rows : []).map((r) => `・${r.label} ${fmtMoney(r.v)}`).join('\n') + '\n（クリックで詳細）' : 'クリックで財務';
+      const tip = up && up.total ? `今夜の維持費 ${fmtMoney(up.total)}\n` + up.rows.concat(up.scn ? up.scn.rows : []).map((r) => `・${r.label} ${fmtMoney(r.v)}`).join('\n') + (up.scn && up.scn.operating && up.scn.weekdayTotal ? (up.scn.weekday ? '\n（運営費は平日の夜だけ）' : `\n（今夜は休日。平日の夜は運営費 ${fmtMoney(up.scn.weekdayTotal)} が加わります）`) : '') + '\n（クリックで詳細）' : 'クリックで財務';
       if (this.el.moneyBtn.title !== tip) this.el.moneyBtn.title = tip;
       this.upTotal = up ? up.total : 0;
     }
     // シナリオ（リゾートの維持費がある）では今日の収支の横に今夜の維持費
-    this.set('net', this.el.net, `今日 ${net >= 0 ? '+' : ''}${fmtMoney(net)}${this.upTotal && sim.scenarioDef && sim.scenarioDef.upkeep ? `・今夜 -${fmtMoney(this.upTotal)}` : ''}`);
+    this.set('net', this.el.net, `今日 ${net >= 0 ? '+' : ''}${fmtMoney(net)}${this.upTotal && sim.scenarioDef && (sim.scenarioDef.upkeep || sim.scenarioDef.operating) ? `・今夜 -${fmtMoney(this.upTotal)}` : ''}`);
     this.set('pop', this.el.pop, (sim.pop | 0).toLocaleString('en-US'));
     const wd = WEEK[((sim.weekday ?? sim.day % 7) + 7) % 7] || '';
     // 月日（sim.date: フリープレイは 4/1、海辺は 7/1 始まり）と経過日数

@@ -19,6 +19,73 @@ const HOTEL = new Set(['hotelSingle', 'hotelTwin', 'hotelSuite', 'hotelFamily'])
 const countType = (sim, ...types) => { let n = 0; for (const o of sim.objs.values()) if (types.includes(o.type) && !o.destroyed) n++; return n; };
 
 /** ビル運営の基本手順（シナリオ用）。done は建物の状態から判定。when が false の項目は出さない */
+/**
+ * 次の★の「数で測る」条件（30日平均の来訪者など）を、現在値・目標・来月の目安つきで返す。
+ * sim の req に value/target があればそれを使い、無ければシナリオ定義から同じ式で求める。
+ */
+export function starMeters(sim) {
+  const out = [];
+  let prog = null;
+  try { prog = sim.starProgress(); } catch { prog = null; }
+  if (!prog || typeof prog.next !== 'number' || !Array.isArray(prog.reqs)) return out;
+  for (const r of prog.reqs) {
+    if (Number.isFinite(r.value) && Number.isFinite(r.target)) {
+      out.push({ label: r.short || r.label.replace(/（.*$/, ''), value: r.value, target: r.target, unit: r.unit || '', done: !!r.done, days: r.days, need: r.daysNeed, nextTarget: r.nextTarget, nextLabel: r.nextLabel });
+    }
+  }
+  if (out.length) return out;
+  const R = sim.scenarioDef && sim.scenarioDef.stars && sim.scenarioDef.stars[prog.next];
+  if (R && R.visitors30 && typeof sim.visitAvg === 'function') {
+    let tgt = 0;
+    try { tgt = sim.visitors30Target(R); } catch { tgt = typeof R.visitors30 === 'number' ? R.visitors30 : 0; }
+    const v = Math.round(sim.visitAvg(30)), n = (sim.visitHist || []).length;
+    const m = sim.date && sim.date.month;
+    let nextTarget = null, nextLabel = '';
+    if (m && typeof R.visitors30 === 'object') {
+      if (typeof sim.monthOfDay === 'function') {
+        // 目標は「直近30日の日ごとの目標の平均」。30日後の同じ計算を目安として出す
+        let sum = 0;
+        for (let d = sim.day + 1; d <= sim.day + 30; d++) sum += R.visitors30[sim.monthOfDay(d)] ?? 0;
+        const t = Math.round(sum / 30);
+        if (Math.abs(t - tgt) >= 1) { nextTarget = t; nextLabel = '30日後の目安'; }
+      } else {
+        const nm = (m % 12) + 1;
+        const t = R.visitors30[nm];
+        if (Number.isFinite(t) && t !== tgt) { nextTarget = t; nextLabel = `来月（${nm}月）の目安`; }
+      }
+    }
+    const req = prog.reqs.find((r) => /30日平均の来訪者/.test(r.label));
+    out.push({ label: '30日平均の来訪者', value: v, target: tgt, unit: '人', done: !!(req && req.done), days: n, need: 30, nextTarget, nextLabel });
+  }
+  return out;
+}
+
+/** メーター1本（ラベル・現在/目標・バー・記録日数と来月の目安） */
+export function meterEl(m) {
+  const li = document.createElement('div');
+  li.className = 'g-meter' + (m.done ? ' done' : '');
+  const p = m.target ? Math.max(0, Math.min(1, m.value / m.target)) : 0;
+  li.innerHTML = '<div class="g-row"><span class="g-label"></span><span class="g-val"></span></div><div class="g-bar"><i></i></div><div class="g-mnote"></div>';
+  li.querySelector('.g-label').textContent = m.label;
+  li.querySelector('.g-val').textContent = `${Math.round(m.value).toLocaleString('en-US')} / ${Math.round(m.target).toLocaleString('en-US')}${m.unit}`;
+  li.querySelector('.g-bar i').style.width = `${Math.round(p * 100)}%`;
+  const notes = [];
+  if (m.need && m.days != null && m.days < m.need) notes.push(`記録 ${m.days}/${m.need}日`);
+  if (m.nextTarget) notes.push(`${m.nextLabel || '来月の目安'} ${Math.round(m.nextTarget).toLocaleString('en-US')}${m.unit}${m.nextTarget > m.target ? '（↑）' : '（↓）'}`);
+  li.querySelector('.g-mnote').textContent = notes.join('・');
+  if (!notes.length) li.querySelector('.g-mnote').remove();
+  return li;
+}
+
+/** 次の★の条件に地下鉄駅が入っているか（シナリオ） */
+function metroNeeded(sim) {
+  const st = sim.scenarioDef && sim.scenarioDef.stars;
+  if (!st) return true;
+  // 次の★の条件に入っているときだけ（★の条件は sim の定義から）
+  const R = st[(sim.star | 0) + 1];
+  return !!R && ((R.types || []).includes('metro') || (R.anyOf || []).some((a) => (a.types || []).includes('metro')));
+}
+
 export function basicsChecklist(sim) {
   const has = (...t) => countType(sim, ...t) > 0;
   let upper = false;
@@ -49,7 +116,8 @@ export function basicsChecklist(sim) {
       { label: '託児所（子育て中の社員のため）', done: has('daycare'), when: star >= 3 && can('daycare') },
       { label: 'フィットネスジム', done: has('gym'), when: star >= 3 && can('gym') },
       { label: 'カンファレンスセンター', done: has('conference'), when: star >= 3 && can('conference') },
-      { label: '地下鉄駅（通勤客と来訪者の入口）', done: has('metro'), when: can('metro') },
+      // 地下鉄駅は、sim が★の条件に入れているときだけ勧める（無くてもクリアできるため）
+      { label: '地下鉄駅（通勤客と来訪者の入口）', done: has('metro'), when: can('metro') && metroNeeded(sim) },
     ].filter((it) => it.when !== false);
   }
   return [
@@ -236,6 +304,7 @@ export class Goals {
     if (star && Array.isArray(star.reqs) && star.next != null) {
       const name = nextLabelOf(sim, star.next);
       section(`${name} まであと`, star.reqs.map((r) => ({ label: r.label, done: !!r.done })), { hideDone: true });
+      for (const m of starMeters(sim)) if (!m.done) todo.append(meterEl(m));
     }
     // (a) 基本の手順（未完了を先に、最大5件）
     const left = basics.filter((b) => !b.done);

@@ -10,7 +10,7 @@ export class DowntownPlayer extends AutoPlayer {
     this.X0 = 30; this.X1 = 269;
     this.segs = [[30, 52], [60, 90], [98, 140], [148, 200], [208, 270]];
     this.shaftX = [[52, 90, 140, 200], [56, 94, 144, 204]];
-    this.pace = skill === 'average' ? { floorsPerDay: 1, reserve: 2500000 } : { floorsPerDay: 2, reserve: 900000 };
+    this.pace = skill === 'average' ? { floorsPerDay: 1, reserve: 1600000 } : { floorsPerDay: 3, reserve: 900000 };
   }
 
   setup() {
@@ -67,7 +67,8 @@ export class DowntownPlayer extends AutoPlayer {
       case 'service':
         if (s.build('security', { f, x: s1[0] }).ok) this.special.security = f;
         s.build('cafeteria', { f, x: s2[0] });
-        offices(s3, s4, s5);
+        s.build('coworking', { f, x: s3[0] });
+        offices([s3[0] + 16, s3[1]], s4, s5);
         break;
       case 'welfare': {
         const avg = this.skill === 'average';
@@ -107,7 +108,7 @@ export class DowntownPlayer extends AutoPlayer {
     // 上手なプレイヤーは、オフィスの評価が落ちてきたら（エレベーターが足りない）上へ伸ばすのを控える
     if (!avg) {
       const r30 = s.officeRating30 ? s.officeRating30() : null;
-      this.pace.floorsPerDay = r30 !== null && r30 < 2.75 && s.star >= 4 ? 0 : 2;
+      this.pace.floorsPerDay = r30 !== null && r30 < 2.75 && s.star >= 4 ? 0 : 3;
     }
     super.act();
     // 地下鉄駅（★3）: B3F〜B1F
@@ -116,6 +117,10 @@ export class DowntownPlayer extends AutoPlayer {
       s.build('metro', { f: -3, x: 160 });
       const e = s.transportAt(1, this.shaftX[0][2]) || s.transportAt(1, this.shaftX[0][0]);
       if (e && e.lo > -3) for (let i = 0; i < 3 && e.lo > -3; i++) if (!s.act(e, 'extendDown').ok) break;
+    }
+    // ★3 の条件のコワーキング（社員食堂の階に置けなかったとき）
+    if (s.star >= 2 && !s.byType.coworking.length && this.money() > 200000) {
+      for (let f = 2; f <= this.top; f++) if (s.build('coworking', { f, x: 98 }).ok || s.build('coworking', { f, x: 148 }).ok) break;
     }
     // スイート（投資家の視察）の清掃
     if (s.byType.hotelSuite.length && !s.byType.housekeeping.length) {

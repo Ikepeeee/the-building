@@ -3,6 +3,7 @@ import { TYPES, STAR_POP, LOBBY_FLOORS, SAVE_KEY, fmtMoney, floorName } from '..
 import { SPEED_ONE } from './speeds.js';
 import { topTitleOf, nextLabelOf, finalNameOf } from './hud.js';
 import { iconURL } from './icons.js';
+import { starMeters, meterEl } from './goals.js';
 import { portraitURL } from './portraits.js';
 import { upkeepBreakdown, scenarioUpkeepRows } from './upkeep.js';
 import { exportText, parseImport, downloadText, peekSave, storage } from './save.js';
@@ -204,6 +205,19 @@ export class Dialogs {
     });
   }
 
+  /** 爆破予告: 警備の担当範囲（sim.securityCoverage() があるときだけ） */
+  coverageLine() {
+    let rs = [];
+    try { rs = this.app.securityRanges(null); } catch { rs = []; }
+    const sim = this.app.sim;
+    if (typeof sim.securityCoverage !== 'function') return null;
+    let un = [];
+    try { un = typeof sim.uncoveredFloors === 'function' ? sim.uncoveredFloors() || [] : []; } catch { un = []; }
+    const fr = (r) => (r.lo === r.hi ? floorName(r.lo) : `${floorName(r.lo)}〜${floorName(r.hi)}`);
+    const t = rs.length ? `🛡 警備の担当範囲: ${rs.map(fr).join('・')}` : '🛡 担当できる警備室がありません';
+    return h('p', { class: 'small', text: t + (un.length ? `（担当外: ${un.map(fr).join('・')}）` : '') });
+  }
+
   showPrompt(p, done) {
     const app = this.app;
     const sim = app.sim;
@@ -218,6 +232,7 @@ export class Dialogs {
     const body = h('div', {},
       h('div', { class: 'prompt-icon', text: isCeremony(p) ? '🎀' : PROMPT_ICON[p.kind] || '📢' }),
       ...(String(p.text || '').split('\n').map((line) => h('p', { text: line }))),
+      p.kind === 'bomb' ? this.coverageLine() : null,
       decision ? h('label', { class: 'go-see' }, goChk, ' 答えたあと現場を見に行く（等速）') : null);
     const choices = Array.isArray(p.choices) && p.choices.length ? p.choices : [{ label: 'OK', value: true }];
     const wrapClose = { closed: false };
@@ -294,8 +309,10 @@ export class Dialogs {
     }
     // 維持費が上がったとき（★で基準が変わる）
     try {
-      const prev = scenarioUpkeepRows(sim, star - 1).total, now = scenarioUpkeepRows(sim, star).total;
-      if (now !== prev) out.push(`リゾートの基準が上がり、維持費は 1日 ${fmtMoney(now)}（${now > prev ? '+' : ''}${fmtMoney(now - prev)}）になります。`);
+      const a = scenarioUpkeepRows(sim, star - 1), b = scenarioUpkeepRows(sim, star);
+      if (b.operating) {
+        if (star === b.from && b.weekdayTotal > 0) out.push(`★${star} からビルの運営費がかかります（平日の夜だけ・いまの規模で 1日 ${fmtMoney(b.weekdayTotal)}。ビルが高く・大きくなるほど上がります）。`);
+      } else if (b.total !== a.total) out.push(`リゾートの基準が上がり、維持費は 1日 ${fmtMoney(b.total)}（${b.total > a.total ? '+' : ''}${fmtMoney(b.total - a.total)}）になります。`);
     } catch (e) { console.error(e); }
     return out;
   }
@@ -399,9 +416,23 @@ export class Dialogs {
   }
 
   scenarioStats(sim) {
+    const days = h('tr', {}, h('th', { text: 'かかった日数' }), h('td', { text: `${this.scenarioDays(sim)}日` }));
+    // ビジネス街: ワーカー・平日の賃料・オフィスの評価
+    if (sim.scenarioDef && sim.scenarioDef.economy) {
+      let workers = null, rating = null, rent = null;
+      try { workers = sim.workerCount(); } catch { workers = null; }
+      try { rating = sim.officeRating(); } catch { rating = null; }
+      const rh = sim.scn && sim.scn.rentHist;
+      if (Array.isArray(rh) && rh.length) rent = Math.round(rh.reduce((a, b) => a + b, 0) / rh.length);
+      return h('table', { class: 'fin' }, days,
+        h('tr', {}, h('th', { text: 'オフィスワーカー' }), h('td', { text: workers == null ? '—' : `${workers.toLocaleString('en-US')}人` })),
+        h('tr', {}, h('th', { text: '平日の賃料（直近の平均）' }), h('td', { text: rent == null ? '—' : `${fmtMoney(rent)}/日` })),
+        h('tr', {}, h('th', { text: 'オフィスの平均評価' }), h('td', { text: rating == null ? '—' : `${rating.toFixed(1)} / 3` })),
+        h('tr', {}, h('th', { text: '資金' }), h('td', { text: fmtMoney(sim.money) })));
+    }
     const rooms = [...sim.objs.values()].filter((o) => /^hotel/.test(o.type)).length;
     return h('table', { class: 'fin' },
-      h('tr', {}, h('th', { text: 'かかった日数' }), h('td', { text: `${this.scenarioDays(sim)}日` })),
+      days,
       h('tr', {}, h('th', { text: 'ホテルの客室' }), h('td', { text: `${rooms}室` })),
       h('tr', {}, h('th', { text: '人口' }), h('td', { text: `${(sim.pop | 0).toLocaleString('en-US')}人` })),
       h('tr', {}, h('th', { text: '資金' }), h('td', { text: fmtMoney(sim.money) })));
@@ -526,6 +557,21 @@ export class Dialogs {
     return this.open({ title: 'サウンド設定', body, buttons: [{ label: '閉じる', primary: true }] });
   }
 
+  /** ラッシュ運転の説明（時間帯は sim.rushWindow() があればそれ。無ければ sim の既定 7〜9時・17〜19時） */
+  rushText() {
+    const sim = this.app.sim;
+    const hm = (m) => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, '0')}`;
+    let w = null;
+    try { if (typeof sim.rushWindow === 'function') w = sim.rushWindow(); } catch { w = null; }
+    const morning = w && w.morning ? `${hm(w.morning[0])}〜${hm(w.morning[1])}` : '7:00〜9:00';
+    const evening = w && w.evening ? `${hm(w.evening[0])}〜${hm(w.evening[1])}` : '17:00〜19:00';
+    let t = `平日の朝（${morning}）は空のカゴをロビーへ、夕方（${evening}）は上の階へ回します`;
+    // シナリオの通勤時間が違うときは知らせる（sim がまだ合わせていない場合）
+    const c = sim.scenarioDef && sim.scenarioDef.commute;
+    if (!w && c && Array.isArray(c.in)) t += `（このシナリオの出社は ${hm(c.in[0])}〜${hm(c.in[0] + c.in[1])} ごろ）`;
+    return t;
+  }
+
   /** エレベーターの設定（カゴの数・速度・ドア・待機・ラッシュ・停止階） */
   elevatorSettings(id) {
     const app = this.app;
@@ -579,7 +625,7 @@ export class Dialogs {
         h('h3', { text: '待機中のカゴ' }),
         this.seg([['none', 'その場'], ['lobby', 'ロビーへ'], ['spread', '分散']], cfg.standby ?? 'none', (v) => apply({ standby: v })),
         h('h3', { text: 'ラッシュ運転' }),
-        h('p', { class: 'small', text: '朝は空のカゴをロビーへ、夕方は上の階へ回します' }),
+        h('p', { class: 'small', text: this.rushText() }),
         this.seg([[false, 'オフ'], [true, 'オン']], !!cfg.rush, (v) => apply({ rush: v })));
       // 停止階
       const skip = new Set(cfg.skip || []);
@@ -648,6 +694,9 @@ export class Dialogs {
         const ul = h('ul', { class: 'reqs' });
         for (const r of prog.reqs) ul.append(h('li', { class: r.done ? 'done' : '' }, h('span', { class: 'ck', text: r.done ? '✓' : '' }), h('span', { text: r.label })));
         body.append(ul);
+        let ms = [];
+        try { ms = starMeters(sim); } catch (e) { console.error(e); }
+        for (const m of ms) body.append(meterEl(m));
       }
     } else if (star < 5) {
       body.append(h('p', { text: `次の★まで: 人口 ${STAR_POP[star + 1].toLocaleString()}人` }));
@@ -670,10 +719,17 @@ export class Dialogs {
       const t = h('table', { class: 'stats upkeep' });
       for (const r of up.rows) t.append(h('tr', {}, h('th', { text: r.label }), h('td', { text: fmtMoney(r.v) })));
       if (up.scn && up.scn.rows.length) {
-        t.append(h('tr', { class: 'sub-h' }, h('th', { text: `リゾートの維持費（★${sim.star}・×${up.scn.k}）` }), h('td', { text: fmtMoney(up.scn.total) })));
+        const head = up.scn.operating ? 'ビルの運営費（平日の夜）' : `リゾートの維持費（★${sim.star}・×${up.scn.k}）`;
+        t.append(h('tr', { class: 'sub-h' }, h('th', { text: head }), h('td', { text: fmtMoney(up.scn.total) })));
         for (const r of up.scn.rows) t.append(h('tr', { class: 'sub' }, h('th', { text: `　${r.label}` }), h('td', { text: fmtMoney(r.v) })));
       }
       body.append(t);
+    }
+    // ビジネス街: 平日と休日で違う（運営費は平日の夜だけ）
+    if (up && up.scn && up.scn.operating && up.scn.weekdayTotal > 0) {
+      body.append(h('p', { class: 'small upkeep-note', text: up.scn.weekday
+        ? `運営費は平日の夜だけかかります（土日の夜は $0）。平日の夜の合計の目安: ${fmtMoney(up.total)}`
+        : `今夜は休日なので運営費はかかりません。平日の夜は運営費 ${fmtMoney(up.scn.weekdayTotal)} が加わり、合計 ${fmtMoney(up.total + up.scn.weekdayTotal)} の見込みです` }));
     }
     body.append(h('table', { class: 'stats', style: 'margin-top:10px' },
       h('tr', {}, h('th', { text: '資金' }), h('td', { text: fmtMoney(sim.money) })),

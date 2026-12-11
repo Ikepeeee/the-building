@@ -191,12 +191,15 @@ export class Tower {
     if (o.medShort !== undefined && this.medShortRecent(o)) s += SIM.MEDICAL.penalty;
     if (o.daycareShort > 0) s += SIM.DAYCARE_PENALTY;
     if (o.lunchToday > 0) s -= SIM.CAFETERIA_BONUS;
+    if (this.scenarioDef && TENANT.has(o.type) && o.type !== 'condo') s -= this.conferenceBonus();
     // 大型オフィス（大企業）は評価の基準が厳しい
     if (o.type === 'bigOffice') s = (s + this.bigOfficePenalty(o)) * SIM.BIG_OFFICE_STRICT;
     return s;
   }
   evalLevel(o) {
     if (!this.hasEval(o)) return null;
+    // 入口から行けない施設は評価を出さない（入居中のテナントは、たどり着けないので悪い評価のまま）
+    if (o.unreachable && !(TENANT.has(o.type) && o.occupied)) return null;
     if (TENANT.has(o.type) && !o.occupied && !o.evalN) return null;
     const s = this.evalScore(o);
     return s < 20 ? 'good' : s < 45 ? 'fair' : 'bad';
@@ -1117,9 +1120,13 @@ export class Tower {
     if (!this.entrances.length) return;
     const moved = { office: 0, condo: 0, bigOffice: 0 };
     let sale = 0, first = null;
+    // シナリオの入居の立ち上がり（1回に決まるのは空き区画の fillRate まで）
+    const fill = this.scenarioDef && this.scenarioDef.fillRate;
     for (const t of ['office', 'condo', 'bigOffice']) {
+      const limit = fill && t !== 'condo' ? Math.max(1, Math.ceil(this.byType[t].filter((o) => !o.occupied && !o.burning).length * fill)) : Infinity;
       for (const o of this.byType[t]) {
         if (o.occupied || o.burning) continue;
+        if (moved[t] >= limit) break;
         const d = this.entranceDist(o.f, o.x + o.w / 2);
         if (d === Infinity) continue;
         let f = d <= 11 ? 1 : d <= 20 ? 0.6 : 0.3;

@@ -82,7 +82,22 @@ export const DowntownMixin = {
   // 賃料の倍率（景気 × 福利厚生）
   rentMul() { return this.scenarioDef ? (this.scenarioDef.rentBase || 1) * this.ecoEffect('rent') * this.welfareMul('rent') : 1; },
   // 入居の倍率（オフィスだけ。景気 × 福利厚生）
-  tenancyMul(type) { return this.scenarioDef && isOfficeType(type) ? this.ecoEffect('tenancy') * this.welfareMul('tenancy') : 1; },
+  tenancyMul(type) {
+    const def = this.scenarioDef;
+    if (!def || !isOfficeType(type)) return 1;
+    let m = this.ecoEffect('tenancy') * this.welfareMul('tenancy');
+    if (def.metroTenancy && (this.byType.metro || []).some((o) => !o.destroyed)) m *= def.metroTenancy;
+    if (def.coworkingTenancy && type === 'office' && (this.byType.coworking || []).some((o) => !o.destroyed)) m *= def.coworkingTenancy;
+    return m;
+  },
+  // カンファレンスの来場が多いほど、オフィスの評価が少し上がる（evalScore から引く）
+  conferenceBonus() {
+    const C = this.scenarioDef && this.scenarioDef.conferenceBonus;
+    if (!C) return 0;
+    let n = 0;
+    for (const o of this.byType.conference || []) n += o.custYesterday || 0;
+    return Math.min(C.max, Math.floor(n / C.per));
+  },
 
   // 時間帯の需要（ビジネス街: 平日の昼は飲食 ×1.8、休日は外の客 ×0.4）
   visitDemand(type, h = this.hour) {
@@ -111,7 +126,9 @@ export const DowntownMixin = {
     const cares = (this.byType.daycare || []).filter((c) => !c.destroyed && !c.burning);
     const left = new Map(cares.map((c) => [c, D.cap]));
     let need = 0;
-    for (const o of this.officeList()) {
+    // 大型オフィス（大企業）から先に割り当てる
+    const offices = this.officeList().slice().sort((a, b) => (b.type === 'bigOffice') - (a.type === 'bigOffice'));
+    for (const o of offices) {
       o.daycareShort = 0;
       if (!o.occupied || o.destroyed) continue;
       for (const p of o.members) {
@@ -186,8 +203,22 @@ export const DowntownMixin = {
   lunchOuting(p) {
     if (p.state !== 'in') return;
     const C = this.scenarioDef && this.scenarioDef.commute;
-    if ((this.byType.cafeteria || []).length && this.r() < (C ? C.cafeteria : 1) && this.outing(p, ['cafeteria'])) return;
+    const meals = this.scenarioDef && this.scenarioDef.cafeteriaMeals;
+    const open = (this.byType.cafeteria || []).filter((o) => !o.destroyed && (!meals || (o.custToday || 0) < meals));
+    if (open.length && this.r() < (C ? C.cafeteria : 1)) {
+      const best = this.nearestOf(p, open);
+      if (best && this.startTrip(p, best.f, this.spotIn(best), (pp) => this.atShop(pp, best))) return;
+    }
     this.outing(p, ['fastfood', 'restaurant']);
+  },
+  nearestOf(p, list) {
+    let best = null, bc = Infinity;
+    for (const o of list) {
+      if (o.burning || !this.isOpen(o)) continue;
+      const d = this.dist(p.f, o.f, p.x, o.x + o.w / 2);
+      if (d < bc) { bc = d; best = o; }
+    }
+    return best;
   },
   // 店に着いたとき（社員食堂は職場の評価が上がる、ジムはその日のストレスが下がる）
   onShopVisit(p, o) {
@@ -258,7 +289,9 @@ export const DowntownMixin = {
     const wd = this.scenarioDef.wedding;
     this.flags.weddingNext = this.day - this.weekday + 7;
     const hq = this.byType.headquarters[0];
-    this.msg(`来週の月曜 ${wd.hour}時から、本社の移転式典が行われます。社長たちがロビーから${floorName(hq.f)}の本社フロアへ向かいます`, 'event', hq.f, hq.x + hq.w / 2);
+    const d = this.flags.weddingNext - this.day;
+    const when = d === 1 ? '明日（月曜）' : d <= 6 ? `${d}日後の月曜` : '来週の月曜';
+    this.msg(`${when}の ${wd.hour}:${String(wd.minute || 0).padStart(2, '0')} から、本社の移転式典が行われます。社長たちがロビーから${floorName(hq.f)}の本社フロアへ向かいます`, 'event', hq.f, hq.x + hq.w / 2);
   },
 
   downtownDaily() {
@@ -271,9 +304,12 @@ export const DowntownMixin = {
     const leave = this.ecoEffect('fairLeave');
     if (leave < 1 && leave > 0) {
       const left = [];
+      const good = this.ecoEffect('goodLeave') === 1 ? 0 : this.ecoEffect('goodLeave');
       for (const o of this.officeList()) {
-        if (!o.occupied || o.destroyed || this.evalLevel(o) !== 'fair') continue;
-        if (this.r() < leave) { this.vacate(o, true); left.push(o); }
+        if (!o.occupied || o.destroyed) continue;
+        const l = this.evalLevel(o);
+        const pr = l === 'fair' ? leave : l === 'good' && o.type === 'office' ? good : 0;
+        if (pr && this.r() < pr) { this.vacate(o, true); left.push(o); }
       }
       if (left.length) {
         this.msg(`不況のため ${floorName(left[0].f)}の${left[0].brand || TYPES[left[0].type].name}${left.length > 1 ? ` ほか${left.length - 1}件` : ''} が退去しました`, 'bad', left[0].f, left[0].x + left[0].w / 2);
@@ -294,8 +330,8 @@ export const DowntownMixin = {
     if (!O || this.star < O.from || !workday) return 0;
     const k = 1 + Math.max(0, this.topBuiltFloor()) / O.size;
     let c = 0;
-    for (const t of ['office', 'bigOffice']) c += (this.byType[t] || []).filter((o) => !o.destroyed).length * O[t];
-    return Math.round(c * k);
+    for (const t of ['office', 'bigOffice']) c += Math.round((this.byType[t] || []).filter((o) => !o.destroyed).length * O[t] * k);
+    return c;
   },
   // 毎晩、オフィスの平均評価を記録（★5 の「直近30日」）
   noteRating() {

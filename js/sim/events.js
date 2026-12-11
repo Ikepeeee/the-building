@@ -64,7 +64,10 @@ export const EventsMixin = {
     if (h === 9) this.vipAnnounce(false);
     // 結婚式: フリープレイは土日11時に大聖堂、シナリオは定義の時刻と会場（海辺は17時の海のチャペル）
     const wd = this.scenarioDef && this.scenarioDef.wedding;
-    if (h === (wd ? wd.hour : 11)) this.weddingStart(false);
+    if (h === (wd ? wd.hour : 11)) {
+      if (wd && wd.minute) this.later(wd.minute, () => this.weddingStart(false));
+      else this.weddingStart(false);
+    }
     if (h === 18 && this.isXmasEve()) {
       this.msg('メリークリスマス！ 今夜はサンタクロースがビルの上空を飛んでいます', 'event', this.topBuiltFloor() + 2, W / 2);
       this.sound('bells');
@@ -229,6 +232,24 @@ export const EventsMixin = {
 
   // 出動できる警備室の数（壊れておらず、ロビーから行ける）
   securityReady() { return this.byType.security.filter((o) => !o.destroyed && !o.dead && this.entranceDist(o.f, o.x + o.w / 2) < Infinity).length; },
+  // 警備室が担当する階の範囲（上下 GUARD_RANGE）。重なりはまとめる → [{ lo, hi }]
+  securityCoverage() {
+    const r = this.byType.security.filter((o) => !o.destroyed && !o.dead && this.entranceDist(o.f, o.x + o.w / 2) < Infinity)
+      .map((o) => ({ lo: o.f - SIM.GUARD_RANGE, hi: o.f + SIM.GUARD_RANGE })).sort((a, b) => a.lo - b.lo);
+    const out = [];
+    for (const x of r) { const l = out[out.length - 1]; if (l && x.lo <= l.hi + 1) l.hi = Math.max(l.hi, x.hi); else out.push({ ...x }); }
+    return out;
+  },
+  // 建っている階のうち、どの警備室の担当にも入らない階（まとまりごと）
+  uncoveredFloors() {
+    const cov = this.securityCoverage(), out = [];
+    for (const f of this.builtFloors()) {
+      if (cov.some((c) => f >= c.lo && f <= c.hi)) continue;
+      const l = out[out.length - 1];
+      if (l && f === l.hi + 1) l.hi = f; else out.push({ lo: f, hi: f });
+    }
+    return out;
+  },
 
   // ================= テロリストの爆破予告 =================
   startBombThreat() {
@@ -239,10 +260,17 @@ export const EventsMixin = {
     this.sound('alarm');
     this.ask('bomb', 'テロリストの爆破予告',
       `「ビルに爆弾を仕掛けた。身代金 ${fmtMoney(ransom)} を払え。」\n拒否すると、3時間後に爆弾が爆発します。` +
-      (n ? `\n警備室（${n}室）の警備員が捜索します。` : '\n警備室がないため、爆弾を捜索できません。'),
+      (n ? `\n警備室（${n}室）の警備員が捜索します。` : '\n警備室がないため、爆弾を捜索できません。') +
+      (n ? this.uncoveredText() : ''),
       [{ label: `身代金を払う（${fmtMoney(ransom)}）`, value: 'pay' }, { label: '拒否する', value: 'refuse' }],
       { ransom });
     return true;
+  },
+
+  uncoveredText() {
+    const u = this.uncoveredFloors();
+    if (!u.length) return '';
+    return `\n警備室の担当外の階があります（${u.slice(0, 3).map((r) => r.lo === r.hi ? floorName(r.lo) : `${floorName(r.lo)}〜${floorName(r.hi)}`).join('・')}${u.length > 3 ? ' ほか' : ''}）。そこに仕掛けられていると見つけられません。`;
   },
 
   _answer_bomb(value, data) {
@@ -676,7 +704,7 @@ export const EventsMixin = {
       }
     }
     const span = wd ? wd.minutes : 180;
-    const w = { deadline: force ? this.time + span : this.day * DAY + (wd ? wd.hour * 60 + wd.minutes : 14 * 60), people: [], arrived: 0, worst: 0, done: false, cath, legend: !!(wd && wd.ending === 'legend') };
+    const w = { deadline: force ? this.time + span : this.day * DAY + (wd ? wd.hour * 60 + (wd.minute || 0) + wd.minutes : 14 * 60), people: [], arrived: 0, worst: 0, done: false, cath, legend: !!(wd && wd.ending === 'legend') };
     if (wd && wd.ending === 'landmark') return this.ceremonyStart(w, wd, ent, force);
     this.wedding = w;
     const endH = Math.floor((w.deadline % DAY) / 60);

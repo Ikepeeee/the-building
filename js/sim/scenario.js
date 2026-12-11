@@ -90,7 +90,7 @@ export const ScenarioMixin = {
       // 目標は月ごとに変えられる（{ 月: 人数 }）。観光シーズンは高く、冬は低め
       const tgt = this.visitors30Target(R);
       const v = this.visitAvg(30), n = this.visitHist.length;
-      out.push({ label: `30日平均の来訪者 ${tgt.toLocaleString('en-US')}人（${this.date.month}月の目標・現在 ${Math.round(v).toLocaleString('en-US')}人${n < 30 ? `・記録${n}日` : ''}）`, done: n >= 30 && v >= tgt });
+      out.push({ label: `30日平均の来訪者 ${tgt.toLocaleString('en-US')}人（直近30日の目標・現在 ${Math.round(v).toLocaleString('en-US')}人${n < 30 ? `・記録${n}日` : ''}）`, done: n >= 30 && v >= tgt });
     }
     if (R.workers) {
       const n = this.workerCount();
@@ -113,6 +113,7 @@ export const ScenarioMixin = {
       const v = GOAL_METRICS.hotelReview30(this);
       out.push({ label: `直近30日のホテルの平均レビュー★${R.review30.toFixed(1)}（現在 ${v === null ? '—' : '★' + v.toFixed(1)}）`, done: v !== null && v >= R.review30 });
     }
+    if (R.intlConf) out.push({ label: '国際会議の開催', done: !!(this.scn && 'conference' in this.scn.story) });
     if (R.officeRating30) {
       const v = this.officeRating30(), n = ((this.scn && this.scn.ratingHist) || []).length;
       out.push({ label: `直近30日のオフィスの平均評価「良い」（現在 ${v === null ? '—' : v.toFixed(2)}／3${n < 30 ? `・記録${n}日` : ''}）`, done: n >= 30 && v >= R.officeRating30 });
@@ -142,6 +143,19 @@ export const ScenarioMixin = {
   // 維持費の内訳 { total, star, items: [{ key, label, n, amount }] }。star を渡すと、その★になったときの見込み
   upkeepBreakdown(star = this.star) {
     const U = this.scenarioDef && this.scenarioDef.upkeep;
+    // ビジネス街: ビルの運営費（平日の夜にかかる）
+    if (!U && this.scenarioDef && this.scenarioDef.operating) {
+      const O = this.scenarioDef.operating, wk = this.day % 7 < 5;
+      const saved = this.star; this.star = star;
+      const items = [];
+      for (const t of ['office', 'bigOffice']) {
+        const n = (this.byType[t] || []).filter((o) => !o.destroyed).length;
+        if (!n || star < O.from || !wk) continue;
+        items.push({ key: t, label: `運営費（${TYPES[t].name}・平日）`, n, amount: Math.round(n * O[t] * (1 + Math.max(0, this.topBuiltFloor()) / O.size)) });
+      }
+      this.star = saved;
+      return { total: items.reduce((s, i) => s + i.amount, 0), star, items };
+    }
     if (!U) return { total: 0, star, items: [] };
     const k = U.byStar[star] ?? 1;
     const items = [];
@@ -157,21 +171,38 @@ export const ScenarioMixin = {
     items.sort((a, b) => b.amount - a.amount);
     return { total: items.reduce((s, i) => s + i.amount, 0), star, items };
   },
-  scenarioUpkeep() { return this.upkeepBreakdown().total; },
+  scenarioUpkeep() { return this.scenarioDef && this.scenarioDef.upkeep ? this.upkeepBreakdown().total : 0; },
   // 今夜の維持費の見込み（UI 用）。★3 のうちは ★4 になったときの見込みも
   upkeepPreview() {
-    if (!this.scenarioDef || !this.scenarioDef.upkeep) return null;
+    if (!this.scenarioDef || !(this.scenarioDef.upkeep || this.scenarioDef.operating)) return null;
     const now = this.upkeepBreakdown();
     return { tonight: now.total, items: now.items, atNextStar: this.star < 5 ? this.upkeepBreakdown(this.star + 1).total : null };
   },
-  visitors30Target(R) { return typeof R.visitors30 === 'number' ? R.visitors30 : R.visitors30[this.date.month] ?? 0; },
+  // ★5 の来訪者の目標。月ごとの表なら、直近30日の各日の目標の平均（月の変わり目で跳ねない）
+  visitors30Target(R) {
+    if (typeof R.visitors30 === 'number') return R.visitors30;
+    let sum = 0;
+    for (let d = this.day - 29; d <= this.day; d++) sum += R.visitors30[this.monthOfDay(d)] ?? 0;
+    return Math.round(sum / 30);
+  },
+  // その日（ゲーム日）の月
+  monthOfDay(day) {
+    let d = ((day + this.dateOffset) % 365 + 365) % 365;
+    for (let i = 0; i < 12; i++) {
+      const m = (i + 3) % 12;
+      if (d < MONTH_DAYS[m]) return m + 1;
+      d -= MONTH_DAYS[m];
+    }
+    return 3;
+  },
   // 同じ種類の目玉施設は、2つ目・3つ目…ほど呼べる客が減る（1, 0.67, 0.5, 0.4…）。種類をそろえるほうが効く
   sameKindMul(i, type = 'aquarium') {
     const k = this.scenarioDef && this.scenarioDef.sameKind;
     if (!k || !k.types.includes(type)) return 1;
     const free = (k.free && k.free[type]) || 0; // free: 効き目が落ちない数（海の家は2軒まで）
     const j = free ? Math.max(0, i - free + 1) : i;
-    return 1 / (1 + k.drop * j);
+    const drop = (k.dropBy && k.dropBy[type]) ?? k.drop;
+    return 1 / (1 + drop * j);
   },
   // 冬（オフシーズン）は、季節に関係ない目玉施設（水族館・遊園地など）にも客足が鈍る
   offSeasonMul(A) {

@@ -9,7 +9,10 @@ const rooms = (sim) => { try { return GOAL_METRICS.hotelRooms(sim); } catch { re
 /** シナリオ（リゾート）の維持費の内訳。star を渡すとその★での見込み */
 export function scenarioUpkeepRows(sim, star = sim.star) {
   const U = sim.scenarioDef && sim.scenarioDef.upkeep;
-  if (!U) return { total: 0, rows: [] };
+  const O = sim.scenarioDef && sim.scenarioDef.operating;
+  if (!U && !O) return { total: 0, rows: [] };
+  // ビジネス街: 平日の夜だけかかるビルの運営費
+  if (!U && O) return operatingRows(sim, star);
   const k = (U.byStar && U.byStar[star]) ?? 1;
   // sim の内訳（upkeepBreakdown(star)）があればそれを使う
   if (typeof sim.upkeepBreakdown === 'function') {
@@ -37,6 +40,26 @@ export function scenarioUpkeepRows(sim, star = sim.star) {
   return { total, rows, k };
 }
 
+/** ビジネス街の運営費（平日の夜だけ）。今夜が休日なら 0 で、平日の見込みを weekdayTotal に */
+function operatingRows(sim, star = sim.star) {
+  const O = sim.scenarioDef.operating;
+  const tonightWork = (sim.day % 7) < 5; // endDay は日付が変わってから「終わった日」を見る＝今日
+  let rows = [], total = 0;
+  if (typeof sim.upkeepBreakdown === 'function') {
+    const b = sim.upkeepBreakdown(star);
+    if (b && Array.isArray(b.items)) { rows = b.items.map((i) => ({ label: `${i.label}${i.n > 1 ? ` ×${i.n}` : ''}`, v: i.amount })); total = b.total || 0; }
+  }
+  let weekdayTotal = total;
+  try {
+    if (typeof sim.operatingCost === 'function') {
+      const saved = sim.star; sim.star = star;
+      try { weekdayTotal = sim.operatingCost(true); if (!rows.length && tonightWork) { total = weekdayTotal; if (total) rows = [{ label: '運営費（オフィス・平日）', v: total }]; } } finally { sim.star = saved; }
+    }
+  } catch { /* 古い sim */ }
+  if (!tonightWork) { total = 0; rows = []; }
+  return { total, rows, k: null, operating: true, weekday: tonightWork, weekdayTotal, from: O.from };
+}
+
 /** 今夜引かれる維持費の合計と内訳 */
 export function upkeepBreakdown(sim) {
   const rows = [];
@@ -56,7 +79,10 @@ export function upkeepBreakdown(sim) {
   for (const o of (sim.byType && sim.byType.lobby) || []) lobby += o.w;
   add('フロア・ロビー', tiles * (SIM.FLOOR_MAINT || 0) + lobby * (SIM.LOBBY_MAINT || 0));
   let scn = null;
-  if (sim.scenarioDef && sim.scenarioDef.upkeep) {
+  if (sim.scenarioDef && !sim.scenarioDef.upkeep && sim.scenarioDef.operating) {
+    scn = scenarioUpkeepRows(sim);
+    total += scn.total;
+  } else if (sim.scenarioDef && sim.scenarioDef.upkeep) {
     scn = scenarioUpkeepRows(sim);
     // sim の値と食い違うときは sim を正とする
     let real = scn.total;

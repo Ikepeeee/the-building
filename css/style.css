@@ -951,3 +951,24 @@ html.standalone, html.standalone body { background: #0d1030; }
 .stats.upkeep th { font-weight: normal; }
 .stats.upkeep tr.sub-h th, .stats.upkeep tr.sub-h td { font-weight: bold; border-top: 1px solid rgba(0,0,0,.25); }
 .stats.upkeep tr.sub th, .stats.upkeep tr.sub td { font-size: .92em; opacity: .85; }
+
+/* ★の条件のメーター（30日平均の来訪者など） */
+.g-meter { margin: 6px 0 8px; padding: 6px 8px; background: rgba(255,255,255,.45); border: 1px solid rgba(0,0,0,.15); }
+.g-meter .g-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+.g-meter .g-val { font-weight: bold; white-space: nowrap; }
+.g-meter .g-bar { height: 7px; background: rgba(0,0,0,.15); margin-top: 3px; }
+.g-meter .g-bar i { display: block; height: 100%; background: #3a7bd5; }
+.g-meter.done .g-bar i { background: #3aa35a; }
+.g-meter .g-mnote { font-size: 11px; opacity: .8; margin-top: 2px; }
+
+#toolbar #confirm-bar .cb-notes.warn { color: #c0392b; }
+
+/* 警備室の担当範囲（選択中だけ） */
+#cover-band { position: absolute; pointer-events: none; z-index: 2; background: rgba(80, 150, 255, .13); border-top: 2px dashed rgba(60, 120, 230, .85); border-bottom: 2px dashed rgba(60, 120, 230, .85); box-sizing: border-box; }
+#cover-band span { position: absolute; left: 50%; transform: translateX(-50%); top: 2px; font: bold 11px/1.4 system-ui, sans-serif; color: #fff; background: rgba(40, 90, 190, .85); padding: 1px 8px; border-radius: 8px; white-space: nowrap; }
+#cover-band.inactive { background: rgba(160,160,160,.12); border-color: rgba(120,120,120,.8); }
+#cover-band.inactive span { background: rgba(110,110,110,.9); }
+
+/* 長いパネル: 本体だけスクロールして、ボタンがパネルの外にはみ出さない（はみ出した部分のクリックが建物に抜けない） */
+#panel { overflow: hidden; }
+#panel .p-body { flex: 1 1 auto; min-height: 0; -webkit-overflow-scrolling: touch; }

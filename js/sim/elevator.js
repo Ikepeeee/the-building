@@ -369,14 +369,24 @@ export const ElevatorMixin = {
     return false;
   },
 
+  // ラッシュ運転で空のカゴを回す時間帯（分）。シナリオに通勤時間があればそれに合わせる
+  rushWindow() {
+    const c = this.scenarioDef && this.scenarioDef.commute;
+    if (c && Array.isArray(c.in) && Array.isArray(c.out)) {
+      return { morning: [c.in[0] - 15, c.in[0] + c.in[1]], evening: [c.out[0], c.out[0] + c.out[1]] };
+    }
+    return { morning: [420, 540], evening: [1020, 1140] }; // 7〜9時・17〜19時
+  },
+
   standbyFloor(e, c) {
     const cfg = e.config;
     let mode = cfg.standby;
     let lo = e.sLo, hi = e.sHi;
     if (cfg.rush && this.day % 7 < 5) {
-      const h = this.hour;
-      if (h >= 7 && h < 9) mode = 'lobby';
-      else if (h >= 17 && h < 19) { mode = 'spread'; lo = Math.round((e.sLo + e.sHi) / 2); }
+      const m = Math.floor(((this.time % 1440) + 1440) % 1440);
+      const rw = this.rushWindow();
+      if (m >= rw.morning[0] && m < rw.morning[1]) mode = 'lobby';
+      else if (m >= rw.evening[0] && m < rw.evening[1]) { mode = 'spread'; lo = Math.round((e.sLo + e.sHi) / 2); }
     }
     if (mode === 'lobby') {
       for (const s of e.stops) if (LOBBY_SET.has(s)) return s;
