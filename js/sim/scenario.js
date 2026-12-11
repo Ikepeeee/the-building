@@ -138,7 +138,7 @@ export const ScenarioMixin = {
     if (!base) return 0;
     const om = this.scenarioDef.openMonths && this.scenarioDef.openMonths[o.type];
     if (om && !om.includes(this.date.month)) return 0;
-    return Math.round(base * (U.byStar[star] ?? 1));
+    return Math.round(base * this.upkeepMul(star));
   },
   // 維持費の内訳 { total, star, items: [{ key, label, n, amount }] }。star を渡すと、その★になったときの見込み
   upkeepBreakdown(star = this.star) {
@@ -151,13 +151,17 @@ export const ScenarioMixin = {
       for (const t of ['office', 'bigOffice']) {
         const n = (this.byType[t] || []).filter((o) => !o.destroyed).length;
         if (!n || star < O.from || !wk) continue;
-        items.push({ key: t, label: `運営費（${TYPES[t].name}・平日）`, n, amount: Math.round(n * O[t] * (1 + Math.max(0, this.topBuiltFloor()) / O.size)) });
+        items.push({ key: t, label: `運営費（${TYPES[t].name}・平日）`, n, amount: Math.round(n * O[t] * (1 + Math.max(0, this.topBuiltFloor()) / O.size) * ((O.byStar && O.byStar[star]) ?? 1)) });
       }
       this.star = saved;
+      // 修繕積立金（平日の昼に、賃料から）。直近の賃料からの見込み
+      const RS = this.scenarioDef.reserve, rate = RS ? RS[Math.min(5, star)] || 0 : 0;
+      const last = (this.scn && this.scn.rentHist && this.scn.rentHist[this.scn.rentHist.length - 1]) || 0;
+      if (rate && wk && last) items.push({ key: 'reserve', label: `修繕積立金（賃料の${Math.round(rate * 100)}%・平日）`, n: 1, amount: Math.round(last * rate) });
       return { total: items.reduce((s, i) => s + i.amount, 0), star, items };
     }
     if (!U) return { total: 0, star, items: [] };
-    const k = U.byStar[star] ?? 1;
+    const k = this.upkeepMul(star);
     const items = [];
     const base = Math.round((U.base || 0) * k);
     if (base) items.push({ key: 'base', label: '浜の監視・清掃・宣伝', n: 1, amount: base });
@@ -170,6 +174,13 @@ export const ScenarioMixin = {
     }
     items.sort((a, b) => b.amount - a.amount);
     return { total: items.reduce((s, i) => s + i.amount, 0), star, items };
+  },
+  // ★ごとの維持費の倍率（伝説のリゾートになったあとは afterLegend）
+  upkeepMul(star = this.star) {
+    const U = this.scenarioDef && this.scenarioDef.upkeep;
+    if (!U) return 0;
+    const k = U.byStar[star] ?? 1;
+    return this.legend && U.afterLegend !== undefined && star >= 5 ? Math.min(k, U.afterLegend) : k;
   },
   scenarioUpkeep() { return this.scenarioDef && this.scenarioDef.upkeep ? this.upkeepBreakdown().total : 0; },
   // 今夜の維持費の見込み（UI 用）。★3 のうちは ★4 になったときの見込みも

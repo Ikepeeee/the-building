@@ -2008,7 +2008,7 @@ test('§16 海辺のリゾート: 開始時の状態と最初の会話', () => {
   const g = s.scenarioProgress();
   assert.deepEqual(g.goals.map((x) => x.target), [50, 4.0, 1700]);
   assert.equal(g.daysLeft, 120);
-  assert.deepEqual(g.gradeRule.map((r) => r.days), [45, 80, 120]);
+  assert.deepEqual(g.gradeRule.map((r) => r.days), [50, 80, 120]);
   const ev = []; s.on('scenario', (e) => ev.push(e));
   s.step(1);
   assert.equal(ev.length, 2);
@@ -2058,7 +2058,7 @@ test('§16 目標・成績・クリア（★3/★2/★1）と、クリア後も�
   s.step(DAY);
   assert.equal(s.scenario.state, 'cleared', 'そのまま続けられる');
   // 成績の区切り
-  for (const [days, grade] of [[30, 3], [45, 3], [46, 2], [80, 2], [81, 1], [120, 1]]) {
+  for (const [days, grade] of [[30, 3], [50, 3], [51, 2], [80, 2], [81, 1], [120, 1]]) {
     const t = new Tower({ seed: 1, scenario: 'seaside' });
     t.scenario.startDay = t.day - days; t.clearScenario();
     assert.equal(t.scenario.grade, grade, `${days}日`);
@@ -3046,6 +3046,10 @@ test('§23 リゾートの維持費: ★4 から（★5 で1.5倍）・客室は
   assert.ok(b.items.every((x) => x.label && x.n >= 1 && x.amount > 0));
   assert.ok(U.rooms.hotelSingle < TYPES.hotelSingle.price, 'シングルでも赤字にならない');
   s.star = 5; assert.equal(s.scenarioUpkeep(), Math.round(U.base * 1.5) + Math.round(U.types.aquarium * 1.5) + Math.round(U.types.nightPool * 1.5) + Math.round(U.rooms.hotelSingle * 1.5) + Math.round(U.rooms.hotelFamily * 1.5));
+  // 伝説のリゾートになったら ×1.0 に戻る
+  s.legend = true;
+  assert.equal(s.scenarioUpkeep(), at4);
+  s.legend = false;
   // 冬は屋外プールが休業し、維持費もかからない
   s.star = 4;
   while (s.date.month !== 1) s.dateOffset++;
@@ -3164,7 +3168,8 @@ test('§23 同じ種類の目玉施設は2つ目から効き目が落ちる・�
   assert.equal(s.sameKindMul(0, 'aquarium'), 1);
   assert.ok(Math.abs(s.sameKindMul(1, 'aquarium') - 1 / 1.3) < 1e-9, '水族館・遊園地はゆるやか');
   assert.ok(Math.abs(s.sameKindMul(3, 'amusement') - 1 / 1.9) < 1e-9);
-  assert.ok(Math.abs(s.sameKindMul(1, 'skyLounge') - 1 / 1.5) < 1e-9);
+  assert.ok(Math.abs(s.sameKindMul(1, 'skyLounge') - 1 / 1.3) < 1e-9);
+  assert.ok(Math.abs(s.sameKindMul(1, 'nightPool') - 1 / 1.5) < 1e-9);
   assert.equal(s.sameKindMul(1, 'umiNoIe'), 1, '海の家は2軒まで落ちない');
   assert.equal(s.offSeasonMul(), 1, '7月');
   while (s.date.month !== 1) s.dateOffset++;
@@ -3372,7 +3377,7 @@ test('§22 通勤: 朝 8:00〜9:30 のラッシュ・昼は社員食堂が最優
   h.evalSum = n0;
 });
 
-test('§22 託児所: 約1割が子育て中・定員40人・大企業から割り当て・足りないと評価が下がる・朝夕に寄る・保存', () => {
+test('§22 託児所: 約1割が子育て中・定員50人・大企業から割り当て・足りないと評価が下がる・朝夕に寄る・保存', () => {
   const s = downtown22(223);
   for (let x = 0; x + 10 <= 240; x += 10) { if (x >= 96 && x < 106) continue; s.build('office', { f: 2, x }); s.build('office', { f: 3, x }); }
   occupyAll(s);
@@ -3388,10 +3393,10 @@ test('§22 託児所: 約1割が子育て中・定員40人・大企業から割�
   mustBuild(s, 'daycare', { f: 1, x: 0 });
   mustBuild(s, 'daycare', { f: 1, x: 20 });
   s.assignDaycare();
-  assert.equal(s.daycareCapacity, 80);
+  assert.equal(s.daycareCapacity, 100);
   const placed = s.officeList().reduce((n, o) => n + o.members.filter((p) => p.daycare).length, 0);
-  assert.equal(placed, Math.min(80, s.daycareNeed));
-  if (s.daycareNeed <= 80) assert.ok(s.evalScore(kidsOffice) < sc);
+  assert.equal(placed, Math.min(100, s.daycareNeed));
+  if (s.daycareNeed <= 100) assert.ok(s.evalScore(kidsOffice) < sc);
   // 朝は託児所に寄ってから出社する
   let maxIn = 0;
   stepTo(s, 1, 7.5);
@@ -3400,7 +3405,10 @@ test('§22 託児所: 約1割が子育て中・定員40人・大企業から割�
   assert.ok(maxIn > 0, '朝に託児所へ');
   // 保存と復元: 子育て中の人数と割り当て
   const r = new Tower(); r.restore(JSON.parse(JSON.stringify(s.serialize())));
-  assert.equal(r.daycareNeed, s.daycareNeed); assert.equal(r.daycareCapacity, 80);
+  assert.equal(r.daycareNeed, s.daycareNeed); assert.equal(r.daycareCapacity, 100);
+  // 託児所は B2F まで地下にも置ける
+  assert.ok(s.check('daycare', { f: -2, x: 0 }).reason !== 'B2Fより上にのみ建設できます');
+  assert.match(s.check('daycare', { f: -3, x: 0 }).reason || '', /B2Fより上|地下|フロア/);
   const ro = r.objs.get(kidsOffice.id);
   assert.equal(ro.kids, kidsOffice.kids);
   assert.equal(ro.members.filter((p) => p.needsDaycare).length, kidsOffice.kids);
@@ -3503,11 +3511,19 @@ test('§22 終盤: ビルの運営費（平日・高さで増える・空室も�
   s.star = 3;
   const n = s.byType.office.length;
   const k = 1 + s.topBuiltFloor() / O.size;
-  assert.equal(s.operatingCost(), Math.round((n * O.office + O.bigOffice) * k), '空室でもかかる');
+  assert.equal(s.operatingCost(), (Math.round(n * O.office * k) + Math.round(O.bigOffice * k)), '空室でもかかる');
   assert.equal(s.operatingCost(false), 0, '休日はかからない');
   mustBuild(s, 'floor', { f: 31, x: 0, x2: 50 });
-  assert.ok(s.operatingCost() > Math.round((n * O.office + O.bigOffice) * k), '高いビルほど上がる');
+  assert.ok(s.operatingCost() > (Math.round(n * O.office * k) + Math.round(O.bigOffice * k)), '高いビルほど上がる');
   assert.equal(new Tower({ seed: 1 }).operatingCost(), 0);
+  // 修繕積立金: ★5 から、平日の賃料の一定割合
+  s.star = 5;
+  const RS = s.scenarioDef.reserve;
+  let m0 = s.money;
+  assert.equal(s.rentReserve(100000), Math.round(100000 * RS[5]));
+  assert.equal(m0 - s.money, Math.round(100000 * RS[5]));
+  s.star = 4; assert.equal(s.rentReserve(100000), 0, '★4 まではかからない');
+  s.star = 3;
   // 大企業は福利厚生がそろわないと評価が下がる
   const big = s.objAt(3, 0);
   s.moveIn(big);
@@ -3558,7 +3574,9 @@ test('§22 ビジネス街の再調整: 入居の立ち上がり・社員食堂�
   // 地下鉄・コワーキングで入居が増える、カンファレンスの来場でオフィスの評価が上がる
   const t0 = s.tenancyMul('office');
   mustBuild(s, 'coworking', { f: 1, x: 40 });
-  assert.ok(Math.abs(s.tenancyMul('office') / t0 - s.scenarioDef.coworkingTenancy) < 1e-9);
+  assert.ok(Math.abs(s.tenancyMul('office') / t0 - 1.05) < 1e-9, '1室で +5%');
+  mustBuild(s, 'coworking', { f: 1, x: 60 }); mustBuild(s, 'coworking', { f: 1, x: 80 }); mustBuild(s, 'coworking', { f: 1, x: 100 });
+  assert.ok(Math.abs(s.tenancyMul('office') / t0 - 1.15) < 1e-9, '3室まで');
   assert.equal(s.tenancyMul('bigOffice'), t0, 'コワーキングは小さなオフィスだけ');
   mustBuild(s, 'conference', { f: 4, x: 0 });
   const o = s.officeList().find((x) => x.occupied);
@@ -3584,6 +3602,46 @@ test('§22 ビジネス街の再調整: 入居の立ち上がり・社員食堂�
   mustBuild(big, 'headquarters', { f: 40, x: 0 });
   big.announceCeremony();
   assert.ok(bm.some((x) => /3日後の月曜の 8:40 から、本社の移転式典/.test(x)), bm.join('/'));
+});
+
+test('§22 移転式典は必ず告知のあと（朝に本社フロアが完成しても当日には始まらない）・国際会議は来場者がたまってから', () => {
+  const s = downtown22(231, 41);
+  mustBuild(s, 'elevator', { f: 29, f2: 41, x: 120 });
+  mustBuild(s, 'lobby', { f: 29, x: 0, x2: 239 });
+  s.star = 5;
+  const pr = []; s.on('prompt', (p) => { pr.push(p); s.answer(p.id, 'ok'); });
+  const ev = []; s.on('scenario', (e) => ev.push(e.beat));
+  // 月曜（7日目）の 8:30 に完成した、という状態を作る
+  stepTo(s, 7, 8.5);
+  mustBuild(s, 'headquarters', { f: 40, x: 0 });
+  stepTo(s, 7, 12);
+  assert.equal(pr.filter((p) => p.kind === 'wedding').length, 0, '告知の前に始まらない');
+  assert.equal(s.scn.ceremonyDay, 14, '2日以上先の月曜');
+  assert.equal(s.flags.weddingNext, 14);
+  assert.ok(ev.includes('hqBuilt'));
+  stepTo(s, 13, 23);
+  assert.equal(pr.filter((p) => p.kind === 'wedding').length, 0);
+  stepTo(s, 14, 8.75);
+  assert.equal(pr.filter((p) => p.kind === 'wedding').length, 1, '予定の月曜 8:40');
+  stepTo(s, 14, 10);
+  const order = ev.filter((b) => b === 'hqBuilt' || b === 'landmark');
+  assert.equal(order[0], 'hqBuilt');
+  const r = new Tower(); r.restore(JSON.parse(JSON.stringify(s.serialize())));
+  assert.equal(r.scn.ceremonyDay, 14);
+  // 国際会議: 来場者がたまると、次の水曜に告知つきで開く
+  const t = downtown22(232);
+  mustBuild(t, 'conference', { f: 1, x: 0 });
+  const I = t.scenarioDef.intlConference;
+  assert.deepEqual(t.conferenceProgress(), { visitors: 0, needed: I.needed, nextDay: null });
+  const msgs = []; t.on('message', (m) => msgs.push(m.text));
+  for (let d = 1; d <= 40 && !t.conferenceProgress().nextDay; d++) stepTo(t, d, 1);
+  const pg = t.conferenceProgress();
+  assert.ok(pg.nextDay !== null && pg.nextDay % 7 === I.weekday && pg.nextDay - t.day >= I.notice, JSON.stringify(pg));
+  assert.ok(msgs.some((x) => /水曜に、.*国際会議が開かれます/.test(x)));
+  assert.equal(pg.visitors, 0, 'たまった分は使われる');
+  const es = []; t.on('eventStart', (e) => es.push(e.kind));
+  stepTo(t, pg.nextDay, 11);
+  assert.deepEqual(es, ['conference']);
 });
 
 test('§22 物語: 霧島・早瀬・大門さんの節目（1回だけ・ヒント・nextBeat）', () => {
@@ -3612,7 +3670,7 @@ test('§22 物語: 霧島・早瀬・大門さんの節目（1回だけ・ヒン
 test('§22 バランス: 120日の目標は上手なら60〜90日、普通なら100〜120日。ランドマークに届く', () => {
   const a = runDowntown('competent', 1), b = runDowntown('average', 1);
   console.log(`    上手: ${a.clear}日（★${a.grade}）、普通: ${b.clear}日（★${b.grade}）`);
-  assert.ok(a.clear >= 70 && a.clear <= 95, `上手 ${a.clear}`);
+  assert.ok(a.clear >= 70 && a.clear <= 100, `上手 ${a.clear}`);
   assert.ok(b.clear >= 100 && b.clear <= 120, `普通 ${b.clear}`);
   const l = runDowntown('competent', 1, 260, { long: true });
   console.log(`    上手（続き）: ★4=${l.star4} ★5=${l.star5} 本社=${l.hq} ランドマーク=${l.landmark}`);

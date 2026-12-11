@@ -75,7 +75,7 @@ export const TYPES = {
   coworking:   { name: 'コワーキング', cat: 'business', w: 16, cost: 120000, price: 60, open: [8, 22], star: 2, only: 'aboveGround', scenario: 'downtown', desc: 'フリーランスや出張者が使う共有オフィス。平日の利用料' },
   conference:  { name: 'カンファレンスセンター', cat: 'business', w: 40, h: 2, cost: 900000, price: 400, open: [9, 19], star: 3, scenario: 'downtown', desc: '2フロア分。平日に会議や展示会が開かれ、外から大勢が来る' },
   cafeteria:   { name: '社員食堂', cat: 'welfare', w: 24, cost: 150000, price: 25, open: [7, 20], star: 2, scenario: 'downtown', desc: 'オフィスワーカー向けの安い食堂。昼の混雑を吸収し、働く人の評価が上がる' },
-  daycare:     { name: '託児所', cat: 'welfare', w: 16, cost: 200000, cap: 20, star: 3, only: 'aboveGround', scenario: 'downtown', desc: '子どもを預けて働ける。子育て中のワーカーの評価が上がり、退去が減る' },
+  daycare:     { name: '託児所', cat: 'welfare', w: 16, cost: 200000, cap: 50, star: 3, only: 'shallow', minF: -2, scenario: 'downtown', desc: '子どもを預けて働ける。子育て中のワーカーの評価が上がり、退去が減る' },
   gym:         { name: 'フィットネスジム', cat: 'welfare', w: 24, cost: 250000, price: 30, open: [6, 23], star: 3, scenario: 'downtown', desc: '始業前と終業後に混む。ワーカーのストレスが下がる' },
   headquarters:{ name: '本社フロア', cat: 'business', w: 60, h: 2, cost: 5000000, star: 5, only: 'high', minF: 39, scenario: 'downtown', desc: '40F以上の2フロア。世界的企業の本社を誘致し、移転式典が成功すれば「街のランドマーク」' },
 };

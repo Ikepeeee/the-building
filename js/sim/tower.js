@@ -1098,6 +1098,7 @@ export class Tower {
     let v = n * TYPES.office.rent + nb * TYPES.bigOffice.rent;
     if (this.scenarioDef) v = Math.round(v * this.rentMul());
     this.noteRent(v);
+    if (this.scenarioDef) this.rentReserve(v);
     this.earn(v);
     this.dayLog.rent += v;
     this.sound('cash');
@@ -1381,7 +1382,7 @@ export class Tower {
       if (typeof sc.clearDay === 'number') this.scenario.clearDay = sc.clearDay;
       if (typeof sc.failReason === 'string') this.scenario.failReason = sc.failReason;
       const scn = sc.scn || {};
-      this.scn = { story: { ...(scn.story || {}) }, poorDays: num(scn.poorDays, 0), typhoonAt: typeof scn.typhoonAt === 'number' ? scn.typhoonAt : null, rainUntil: null, ...(typeof scn.fwSeason === 'number' ? { fwSeason: scn.fwSeason } : {}), ...(Array.isArray(scn.rentHist) ? { rentHist: scn.rentHist.filter((v) => typeof v === 'number').slice(-5) } : {}), ...(Array.isArray(scn.ratingHist) ? { ratingHist: scn.ratingHist.filter((v) => typeof v === 'number').slice(-30) } : {}) };
+      this.scn = { story: { ...(scn.story || {}) }, poorDays: num(scn.poorDays, 0), typhoonAt: typeof scn.typhoonAt === 'number' ? scn.typhoonAt : null, rainUntil: null, ...(typeof scn.fwSeason === 'number' ? { fwSeason: scn.fwSeason } : {}), ...(Array.isArray(scn.rentHist) ? { rentHist: scn.rentHist.filter((v) => typeof v === 'number').slice(-5) } : {}), ...(Array.isArray(scn.ratingHist) ? { ratingHist: scn.ratingHist.filter((v) => typeof v === 'number').slice(-30) } : {}), ...(typeof scn.confVisitors === 'number' ? { confVisitors: scn.confVisitors } : {}), ...(typeof scn.ceremonyDay === 'number' ? { ceremonyDay: scn.ceremonyDay } : {}) };
       const fe = sc.festival;
       if (fe && typeof fe === 'object' && ['announced', 'live', 'done'].includes(fe.state) && typeof fe.start === 'number') {
         this.festival = { kind: 'fireworks', day: num(fe.day, Math.floor(fe.start / DAY)), start: fe.start, end: num(fe.end, fe.start + 60), state: fe.state, postponed: !!fe.postponed, ...(fe.cancelled ? { cancelled: true } : {}) };

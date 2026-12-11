@@ -103,7 +103,16 @@ export class App {
   attachSim(sim) {
     const mine = (fn) => (d) => { if (sim === this.sim) fn(d || {}); };
     // お知らせ・事件の通知・物語では速度を変えない（モーダルの間は止まり、閉じると元の速度で続く）
-    sim.on('message', mine((m) => { if (this.toasts) this.toasts.show(m); }));
+    sim.on('message', mine((m) => {
+      if (!this.toasts) return;
+      // ★昇格のお知らせ: 解放される施設は、このシナリオで実際に建てられるもの（sim.canBuildType）から作り直す
+      const sm = m && m.kind === 'star' && /^★(\d) に昇格しました！/.exec(m.text || '');
+      if (sm) {
+        const list = this.toolbar.unlockedAt(+sm[1]).map(([, t]) => t.name);
+        m = { ...m, text: `★${sm[1]} に昇格しました！${list.length ? ` ${list.join('・')}が解放されます` : ''}` };
+      }
+      this.toasts.show(m);
+    }));
     sim.on('prompt', mine((p) => { if (!this.restoring) this.dialogs.enqueue({ type: 'prompt', data: p }); }));
     // 事件の発生: 「見に行きますか？」（同じ種類は短い間にまとめる）
     sim.on('eventStart', mine((d) => { if (!this.restoring && this.started) this.onEventStart(d); }));
@@ -554,9 +563,11 @@ export class App {
       const how = t.drag === 'h' ? (touch ? (key === 'bridge' ? '横になぞって仮置き → ✓ で確定' : '横になぞって設置') : '横にドラッグして設置')
         : t.drag === 'v' ? (touch ? '縦になぞって範囲を決める' : '縦にドラッグして範囲を決める')
           : touch ? '指を置いて滑らせると位置合わせ（指の少し上に出ます）→ ✓ で確定' : 'クリックで設置（カーソルが中心。隣の施設にぴったり寄せます／Shift で寄せない）';
+      const hh = t.h || 1;
+      const howH = hh > 1 && !t.drag ? `（${hh}フロア分: ${hh % 2 ? 'カーソルの階が真ん中' : 'カーソルの階とその上'}）` : '';
       const rules = placementNotes(t).slice(1).filter((n) => !(t.desc || '').includes(n.replace(/（.*$/, '')));
       const desc = (HINT_DESC[key] || t.desc || '') + (rules.length ? ` ／ ${rules.join('・')}` : '');
-      s = touch ? `${t.name}: ${how}。${desc}` : `${t.name}: ${desc}｜${how}`;
+      s = touch ? `${t.name}: ${how}${howH}。${desc}` : `${t.name}: ${desc}｜${how}${howH}`;
     }
     this.toolbar.setHint(s);
   }
@@ -570,7 +581,10 @@ export class App {
     const c = this.clampCell(cell);
     const h = t.h || 1;
     const w = t.w || 1;
-    let f = t.only === 'basement' ? c.f - (h - 1) : c.f;
+    // 複数フロアの施設も、横と同じく「カーソル（指）の位置が中心」。偶数フロアはカーソルの階が下半分
+    let f = c.f - Math.floor((h - 1) / 2);
+    // 地下専用は、地上にはみ出す分だけ下へ（B1F をさしても B1F より上には出ない）
+    if (t.only === 'basement') f = Math.min(f, -h);
     f = Math.max(MIN_F, Math.min(MAX_F - h + 1, f));
     let x = Math.max(0, Math.min(W - w, c.x - Math.floor(w / 2)));
     if (snap) x = this.snapX(tool, f, x, w, h);

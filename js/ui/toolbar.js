@@ -116,10 +116,18 @@ export class Toolbar {
     if (typeof sim.canBuildType === 'function') {
       try {
         const r = sim.canBuildType(key) || {};
-        return { show: !r.hidden, ok: !!r.ok, reason: r.reason || '', star: r.star ?? t.star };
+        // 解放の★: sim の答え → シナリオの unlock → 施設の既定
+        const def = sim.scenarioDef;
+        const unlockStar = def && def.unlock && def.unlock[key] !== undefined ? def.unlock[key] : t.star;
+        return { show: !r.hidden, ok: !!r.ok, reason: r.reason || '', star: r.star ?? unlockStar };
       } catch (e) { console.error(e); }
     }
     return { show: true, ok: sim.star >= t.star, reason: `★${t.star}で解放`, star: t.star };
+  }
+
+  /** そのシナリオで ★star になって新しく建てられるようになる施設（[key, type] の配列） */
+  unlockedAt(star) {
+    return Object.entries(TYPES).filter(([k]) => { const av = this.availability(k); return av.show && av.star === star; });
   }
 
   /** 表示できる型が1つも無いタブは隠す（「リゾート」はシナリオのときだけ） */
@@ -127,7 +135,10 @@ export class Toolbar {
     let curOk = false;
     for (const [id, tab] of this.tabs) {
       const any = Object.entries(TYPES).some(([k, t]) => t.cat === id && this.availability(k).show);
-      tab.hidden = !any;
+      // 建てられるものが無いタブは DOM から外す（隠すだけだとスクリプトからは押せてしまう）
+      tab.hidden = false;
+      if (any) this.tabsEl.append(tab); // TOOL_CATS の順に並べ直す（目標ボタンは先頭のまま）
+      else tab.remove();
       if (any && id === this.cat) curOk = true;
     }
     this.scnSig = this.app.sim && this.app.sim.scenario ? this.app.sim.scenario.id : '';

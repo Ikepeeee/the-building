@@ -33,7 +33,18 @@ export function starMeters(sim) {
       out.push({ label: r.short || r.label.replace(/（.*$/, ''), value: r.value, target: r.target, unit: r.unit || '', done: !!r.done, days: r.days, need: r.daysNeed, nextTarget: r.nextTarget, nextLabel: r.nextLabel });
     }
   }
-  if (out.length) return out;
+  const fromSim = out.length > 0;
+  // 国際会議: sim.conferenceProgress() → { visitors, needed, nextDay }
+  const ic = prog.reqs.find((r) => /国際会議/.test(r.label));
+  if (ic && !ic.done && typeof sim.conferenceProgress === 'function') {
+    let cp = null;
+    try { cp = sim.conferenceProgress(); } catch { cp = null; }
+    if (cp && Number.isFinite(cp.visitors) && Number.isFinite(cp.needed) && cp.needed > 0) {
+      out.push({ label: '国際会議に向けたカンファレンスの来客', value: cp.visitors, target: cp.needed, unit: '人', done: false,
+        nextTarget: null, note: cp.nextDay != null && cp.nextDay >= sim.day ? `開催予定: ${cp.nextDay === sim.day ? '今日' : `${cp.nextDay - sim.day}日後（${cp.nextDay + 1}日目）`}` : '' });
+    }
+  }
+  if (fromSim) return out;
   const R = sim.scenarioDef && sim.scenarioDef.stars && sim.scenarioDef.stars[prog.next];
   if (R && R.visitors30 && typeof sim.visitAvg === 'function') {
     let tgt = 0;
@@ -71,6 +82,7 @@ export function meterEl(m) {
   li.querySelector('.g-bar i').style.width = `${Math.round(p * 100)}%`;
   const notes = [];
   if (m.need && m.days != null && m.days < m.need) notes.push(`記録 ${m.days}/${m.need}日`);
+  if (m.note) notes.push(m.note);
   if (m.nextTarget) notes.push(`${m.nextLabel || '来月の目安'} ${Math.round(m.nextTarget).toLocaleString('en-US')}${m.unit}${m.nextTarget > m.target ? '（↑）' : '（↓）'}`);
   li.querySelector('.g-mnote').textContent = notes.join('・');
   if (!notes.length) li.querySelector('.g-mnote').remove();
@@ -135,6 +147,31 @@ export function basicsChecklist(sim) {
 }
 
 /** ビジネス街の福利厚生のヒント（託児所が足りない・ジム・社員食堂） */
+/** 駐車場が足りないとき（不足台数つき）。地下が深いときのつなぎ方も */
+function parkingTip(sim) {
+  const short = sim.parkingShort | 0;
+  if (short <= 0) return '';
+  const lots = countType(sim, 'parking');
+  const unreach = [...sim.objs.values()].filter((o) => o.type === 'parking' && o.unreachable).length;
+  let t = `🚗 駐車場が ${short}台 足りません（${lots ? `使用 ${sim.parkingUsed | 0}/${sim.parkingSpaces | 0}台` : 'まだありません'}）。地下に駐車場を増やしましょう`;
+  if (unreach) t += `。ロビーから行けない駐車場が ${unreach}か所あります`;
+  t += '。地下が深くなるなら、上の階へのエレベーター（最大30フロア）とは別に、地下だけのエレベーターや階段・エスカレーターでロビーとつなぐと便利です';
+  return t;
+}
+
+/** 国際会議（ビジネス街の★5）: どうすれば開かれるか。sim.conferenceProgress() があれば進み具合も */
+export function conferenceTip(sim) {
+  let prog = null;
+  try { prog = sim.starProgress(); } catch { prog = null; }
+  const req = prog && Array.isArray(prog.reqs) ? prog.reqs.find((r) => /国際会議/.test(r.label)) : null;
+  if (!req || req.done) return '';
+  if (!countType(sim, 'conference')) return '🌐 国際会議: まずカンファレンスセンター（★3）を建てましょう。平日に会議や展示会の来客が集まると、国際会議が開かれます';
+  let cp = null;
+  try { if (typeof sim.conferenceProgress === 'function') cp = sim.conferenceProgress(); } catch { cp = null; }
+  if (cp && cp.nextDay != null && cp.nextDay >= sim.day) return `🌐 国際会議は ${cp.nextDay === sim.day ? '今日' : `${cp.nextDay - sim.day}日後（${cp.nextDay + 1}日目）`}の予定です。カンファレンスセンターまでのエレベーターを空けておきましょう`;
+  return '🌐 国際会議: カンファレンスセンターに来客を集めると開かれます（平日・ロビーから行きやすく、エレベーターが混まないように）';
+}
+
 function businessTips(sim) {
   const out = [];
   const star = sim.star | 0;
@@ -147,6 +184,8 @@ function businessTips(sim) {
   if (star >= 3 && need > capa) out.push(`👶 託児所が足りません（子育て中の社員 約${need}人／定員 ${capa}人）。足りないと職場の評価が下がり、退去の原因に`);
   if (star >= 2 && !countType(sim, 'cafeteria')) out.push('🍱 社員食堂: 昼のラッシュを吸収して、外の店へのエレベーター混雑が減ります。使った人の職場の評価も上がります');
   if (star >= 3 && !countType(sim, 'gym')) out.push('🏋 フィットネスジム: 始業前と終業後に使われ、働く人のストレスが下がります');
+  const ct = conferenceTip(sim);
+  if (ct) out.unshift(ct);
   if (countType(sim, 'cafeteria') && countType(sim, 'daycare') && countType(sim, 'gym')) out.push('✨ 福利厚生がそろうと、オフィスの賃料と入居率が上がります');
   return out;
 }
@@ -161,7 +200,9 @@ export function facilityTips(sim) {
     const wd = WEEK[(day % 7 + 7) % 7];
     out.push(`🎆 ${d <= 0 ? '今日' : d === 1 ? '明日' : `${d}日後（${wd}曜）`}の夜は花火大会。屋外施設やスカイラウンジがあると、見物の客が増えます`);
   }
-  if (sim.scenario && sim.scenario.id === 'downtown') return out.concat(businessTips(sim)).slice(0, 2);
+  const pk = parkingTip(sim);
+  if (pk) out.push(pk);
+  if (sim.scenario && sim.scenario.id === 'downtown') return out.concat(businessTips(sim)).slice(0, 3);
   if (!sim.scenario || sim.scenario.id !== 'seaside') return out;
   const has = (t) => countType(sim, t) > 0;
   const star = sim.star | 0;

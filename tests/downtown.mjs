@@ -110,6 +110,9 @@ export class DowntownPlayer extends AutoPlayer {
       const r30 = s.officeRating30 ? s.officeRating30() : null;
       this.pace.floorsPerDay = r30 !== null && r30 < 2.75 && s.star >= 4 ? 0 : 3;
     }
+    // ★5 になったら、本社フロアの資金をためる（上へ伸ばすのもカゴを足すのも控える）
+    const saving = s.star >= 5 && !s.byType.headquarters.length;
+    if (saving) { this.pace.floorsPerDay = 0; this.pace.reserve = TYPES.headquarters.cost + 500000; } else this.pace.reserve = avg ? 1600000 : 900000;
     super.act();
     // 地下鉄駅（★3）: B3F〜B1F
     if (s.star >= 3 && !s.byType.metro.length && this.money() > (avg ? 2500000 : 1500000)) {
@@ -128,7 +131,7 @@ export class DowntownPlayer extends AutoPlayer {
       for (const x of [98, 148, 208]) if (s.build('housekeeping', { f, x }).ok) break;
     }
     // ★5: 40F以上に本社フロア
-    if (s.star >= 5 && !s.byType.headquarters.length && this.top >= 39 && this.money() > TYPES.headquarters.cost + (avg ? 1500000 : 300000)) {
+    if (s.star >= 5 && !s.byType.headquarters.length && this.top >= 39 && this.money() > TYPES.headquarters.cost + 300000) {
       const f = this.top + 1;
       s.build('floor', { f, x: this.X0, x2: this.X1 });
       s.build('floor', { f: f + 1, x: this.X0, x2: this.X1 });

@@ -70,15 +70,16 @@ export const SCENARIOS = [
     // 雨・台風の日は延期（翌日）
     wedding: { venue: 'seaChapel', hour: 17, minutes: 60, ending: 'legend', review: 4.5, postponeDays: 7, prepDays: 28, weather: true },
     // リゾートの維持費（1日）。★4 からかかり、★5 で少し上がる（★ごとの倍率 byStar）
-    // base は浜の監視・清掃・宣伝、rooms は客室1室ごと（種類別）、types は施設ごと。季節で休業中の施設はかからない
+    // base は浜の監視・清掃・宣伝、rooms は客室1室ごと（種類別）、types は施設ごと。季節で休業中の施設はかからない。
+    // 伝説のリゾートになったあとは afterLegend の倍率（★5 の上乗せが無くなる）
     upkeep: {
-      byStar: { 1: 0, 2: 0, 3: 0, 4: 1.0, 5: 1.5 }, base: 80000,
+      byStar: { 1: 0, 2: 0, 3: 0, 4: 1.0, 5: 1.5 }, afterLegend: 1.0, base: 80000,
       rooms: { hotelSingle: 300, hotelTwin: 450, hotelFamily: 700, hotelSuite: 2000, cottage: 1200 },
       types: { aquarium: 32000, nightPool: 6000, amusement: 38000, skyLounge: 10000, onsen: 8000, umiNoIe: 1500, terraceCafe: 1500, beerGarden: 1500, seaChapel: 10000 },
     },
     // 同じ種類の目玉施設を重ねたときの効き目の落ち方（i 番目は 1/(1 + sameKind×i)）。海の家を並べるだけでは伸びない
-    // 水族館・遊園地は 0.3 で、3〜4つまでは十分に効く
-    sameKind: { drop: 0.5, dropBy: { aquarium: 0.3, amusement: 0.3 }, types: ['aquarium', 'amusement', 'skyLounge', 'nightPool', 'umiNoIe'], free: { umiNoIe: 2 } },
+    // 水族館・遊園地・スカイラウンジは 0.3 で、3〜4つまでは十分に効く
+    sameKind: { drop: 0.5, dropBy: { aquarium: 0.3, amusement: 0.3, skyLounge: 0.3 }, types: ['aquarium', 'amusement', 'skyLounge', 'nightPool', 'umiNoIe'], free: { umiNoIe: 2 } },
     // 火災: 大きな施設（幅×高さが area 以上）は焼け落ちず、修理費（建設費の repair）で済む。次の火災までの日数
     fire: { area: 24, repair: 0.25, gap: [35, 21] },
     // オフシーズン（11〜3月）は、季節に関係ない目玉施設（水族館・遊園地・スカイラウンジ）の客足も鈍る
@@ -86,7 +87,7 @@ export const SCENARIOS = [
     // 宿泊客の期待は★とともに上がる（★3 から、★1つごとに）
     expectations: { from: 4, plain4: 0.1, stress: 4, wait: 0.5 },
     deadlineDays: 120,
-    gradeRule: [{ days: 45, grade: 3 }, { days: 80, grade: 2 }, { days: 120, grade: 1 }],
+    gradeRule: [{ days: 50, grade: 3 }, { days: 80, grade: 2 }, { days: 120, grade: 1 }],
     fail: { money: -500000, days: 7 },
     goals: [
       { id: 'rooms', label: 'ホテルの客室', metric: 'hotelRooms', target: 50, unit: '室' },
@@ -262,26 +263,29 @@ export const SCENARIOS = [
     },
     // ビルの運営費（平日1日）: 建てたオフィス1区画ごとの清掃・警備・設備（空室でもかかる）。ビルが高いほど上がる（× (1 + 最上階/size)）。
     // 大型オフィスは専用のエレベーター保守もかかる。★3 から
-    operating: { from: 3, office: 900, bigOffice: 6000, size: 25 },
+    operating: { from: 3, office: 1000, bigOffice: 6500, size: 25 },
+    // 修繕積立金: ★5 から、平日の賃料収入の一定割合を積み立てる（大きく稼ぐビルほど多い）
+    reserve: { 5: 0.1 },
     // 大企業（大型オフィス）の要求: 福利厚生が need 種類そろっていないと評価が下がる（penalty）
     bigDemands: { welfare: 3, penalty: 15 },
     // 福利厚生（社員食堂・託児所・ジム）の種類の数ごとの、オフィスの賃料と入居の倍率
     welfare: { rent: { 2: 1.1, 3: 1.2 }, tenancy: { 2: 1.15, 3: 1.3 } },
     // 託児所: 子育て中のワーカーの割合と、1室の定員
-    daycare: { share: 0.09, cap: 40 },
+    daycare: { share: 0.09, cap: 50 },
     // 社員食堂1室で1日に出せる昼食の数（超えると外の店へ）
     cafeteriaMeals: 150,
     // カンファレンスセンターの来場者（平日1日あたり）が多いほど、オフィスの評価が少し上がる（ビジネス街の格）
     conferenceBonus: { per: 300, max: 3 },
-    // コワーキングの利用者がいると、小さなオフィスの入居が増える（起業の街）
-    coworkingTenancy: 1.1,
+    // コワーキング1室ごとに、小さなオフィスの入居が +5%（3室まで。起業の街）
+    coworkingTenancy: { per: 0.05, max: 3 },
     // 外から来る人（平日だけ。1時間・1施設あたり）
     businessVisitors: { coworking: { rate: 3, hours: [9, 18] }, conference: { rate: 30, hours: [9, 17] } },
-    // 国際会議: 平日にときどき（前回から minGap 日以上あけて）。その日はカンファレンスの客が mul 倍
-    intlConference: { chance: 0.06, minGap: 14, mul: 4 },
+    // 国際会議: カンファレンスセンターの来場者が前回から needed 人たまり、前回から minGap 日以上あいたら、
+    // notice 日以上先の水曜に開く（告知つき）。その日はカンファレンスの客が mul 倍
+    intlConference: { needed: 2000, minGap: 14, notice: 2, weekday: 2, mul: 4 },
     // 本社の移転式典: 本社フロアが建った翌週の平日10時。全員のストレスが stress 未満で着けば成功
-    // 朝の通勤ラッシュのさなか（8:40）に始まり、20分以内に全員がストレス 25 未満で着けば成功（社長たちも通勤客と同じ列に並ぶ）
-    wedding: { venue: 'headquarters', hour: 8, minute: 40, minutes: 20, ending: 'landmark', weekday: true, people: 8, stress: 25, label: '本社の移転式典の成功' },
+    // 本社フロアが完成したら告知し、2日以上先の月曜の朝 8:40（通勤ラッシュのさなか）に始まる。20分以内に全員がストレス 20 未満で着けば成功
+    wedding: { venue: 'headquarters', hour: 8, minute: 40, minutes: 20, ending: 'landmark', weekday: true, people: 8, stress: 20, notice: 2, label: '本社の移転式典の成功' },
     deadlineDays: 120,
     gradeRule: [{ days: 60, grade: 3 }, { days: 90, grade: 2 }, { days: 120, grade: 1 }],
     fail: { money: -1000000, days: 7 },
@@ -366,7 +370,7 @@ export const SCENARIOS = [
       { key: 'star3', label: '★3', hint: 'ワーカー 1,500人・社員食堂・警備室・コワーキングで★3' },
       { key: 'firstDaycare', label: '託児所', hint: '託児所を建てると、早瀬に知らせが…？' },
       { key: 'firstRecession', label: '不況', hint: '四半期ごとの景気に注意。不況では評価の悪いオフィスから退去が出る' },
-      { key: 'conference', label: '国際会議', hint: 'カンファレンスセンターでは、ときどき国際会議が開かれる' },
+      { key: 'conference', label: '国際会議', hint: 'カンファレンスセンターの来場者が2,000人たまると、次の水曜に国際会議が開かれる' },
       { key: 'star4', label: '★4', hint: 'ワーカー 3,500人・託児所・ジム・カンファレンスセンター・地下鉄駅・投資家の視察（スイートに泊まる）で★4' },
       { key: 'firstBigOffice', label: '大企業', hint: '大型オフィスに大企業を迎える（評価が厳しい）' },
       { key: 'star5', label: '★5', hint: 'ワーカー 7,500人・大型オフィス8室・直近30日のオフィスの平均評価「良い」・国際会議の開催で★5。ビルの運営費と景気に注意' },

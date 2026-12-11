@@ -3,7 +3,7 @@ import { TYPES, STAR_POP, LOBBY_FLOORS, SAVE_KEY, fmtMoney, floorName } from '..
 import { SPEED_ONE } from './speeds.js';
 import { topTitleOf, nextLabelOf, finalNameOf } from './hud.js';
 import { iconURL } from './icons.js';
-import { starMeters, meterEl } from './goals.js';
+import { starMeters, meterEl, conferenceTip } from './goals.js';
 import { portraitURL } from './portraits.js';
 import { upkeepBreakdown, scenarioUpkeepRows } from './upkeep.js';
 import { exportText, parseImport, downloadText, peekSave, storage } from './save.js';
@@ -263,7 +263,7 @@ export class Dialogs {
     const app = this.app;
     app.sound.play('fanfare');
     // 新しく建てられるもの（シナリオでは sim.canBuildType の判定に従う）
-    const unlocked = Object.entries(TYPES).filter(([k]) => { const av = app.toolbar.availability(k); return av.show && av.ok && av.star === star; });
+    const unlocked = app.toolbar.unlockedAt(star);
     const el = h('div', { class: 'celebrate', role: 'dialog', 'aria-label': `★${star}` });
     el.append(this.confetti(60));
     el.append(h('div', { class: 'c-star', text: '★' }));
@@ -697,6 +697,8 @@ export class Dialogs {
         let ms = [];
         try { ms = starMeters(sim); } catch (e) { console.error(e); }
         for (const m of ms) body.append(meterEl(m));
+        const ct = conferenceTip(sim);
+        if (ct) body.append(h('p', { class: 'small', text: ct }));
       }
     } else if (star < 5) {
       body.append(h('p', { text: `次の★まで: 人口 ${STAR_POP[star + 1].toLocaleString()}人` }));

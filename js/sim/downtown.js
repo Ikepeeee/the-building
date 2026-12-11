@@ -87,7 +87,10 @@ export const DowntownMixin = {
     if (!def || !isOfficeType(type)) return 1;
     let m = this.ecoEffect('tenancy') * this.welfareMul('tenancy');
     if (def.metroTenancy && (this.byType.metro || []).some((o) => !o.destroyed)) m *= def.metroTenancy;
-    if (def.coworkingTenancy && type === 'office' && (this.byType.coworking || []).some((o) => !o.destroyed)) m *= def.coworkingTenancy;
+    if (def.coworkingTenancy && type === 'office') {
+      const n = (this.byType.coworking || []).filter((o) => !o.destroyed).length, C = def.coworkingTenancy;
+      m *= 1 + C.per * Math.min(C.max, n);
+    }
     return m;
   },
   // カンファレンスの来場が多いほど、オフィスの評価が少し上がる（evalScore から引く）
@@ -250,16 +253,30 @@ export const DowntownMixin = {
   },
 
   // ---- 国際会議（ときどき。当日 10時に eventStart） ----
+  // 毎晩: カンファレンスの来場者をためて、たまったら次の水曜（notice 日以上先）に国際会議を告知
   conferenceDaily() {
     const I = this.scenarioDef && this.scenarioDef.intlConference;
-    if (!I || this.isWeekend()) return;
+    if (!I || !this.scn) return;
     const confs = (this.byType.conference || []).filter((o) => !o.destroyed);
-    if (!confs.length) return;
-    const last = this.intlConf ? this.intlConf.day : -Infinity;
-    if (this.day - last < I.minGap || this.r() >= I.chance) return;
+    for (const o of confs) this.scn.confVisitors = (this.scn.confVisitors || 0) + (o.custYesterday || 0);
+    const c = this.intlConf;
+    if (!confs.length || (c && c.day >= this.day)) return; // 予定済み
+    const last = c ? c.day : -Infinity;
+    if ((this.scn.confVisitors || 0) < I.needed || this.day - last < I.minGap) return;
+    let day = this.day + I.notice;
+    while (day % 7 !== I.weekday) day++;
     const o = confs[0];
-    this.intlConf = { day: this.day, id: o.id, started: false };
-    this.msg(`今日は${floorName(o.f)}の${o.brand || TYPES.conference.name}で国際会議があります。10時から大勢の参加者が来ます`, 'event', o.f, o.x + o.w / 2);
+    this.intlConf = { day, id: o.id, started: false };
+    this.scn.confVisitors = 0;
+    const d = day - this.day;
+    this.msg(`${d}日後の水曜に、${floorName(o.f)}の${o.brand || TYPES.conference.name}で国際会議が開かれます。10時から大勢の参加者が来ます`, 'event', o.f, o.x + o.w / 2);
+  },
+  // UI 用: 国際会議までの進み具合 { visitors, needed, nextDay }（nextDay は予定が決まっていればその日、無ければ null）
+  conferenceProgress() {
+    const I = this.scenarioDef && this.scenarioDef.intlConference;
+    if (!I) return null;
+    const c = this.intlConf;
+    return { visitors: (this.scn && this.scn.confVisitors) || 0, needed: I.needed, nextDay: c && c.day >= this.day && !c.started ? c.day : null };
   },
   conferenceHourly(h) {
     const c = this.intlConf;
@@ -277,17 +294,20 @@ export const DowntownMixin = {
     if ((this.byType.cafeteria || []).length) this.storyOnce('firstCafeteria');
     if ((this.byType.daycare || []).length) this.storyOnce('firstDaycare');
     if ((this.byType.bigOffice || []).some((o) => o.occupied)) this.storyOnce('firstBigOffice');
-    if ((this.byType.headquarters || []).length) {
-      if (!('hqBuilt' in this.scn.story)) this.announceCeremony();
+    if ((this.byType.headquarters || []).length && this.scn.ceremonyDay === undefined) {
+      this.announceCeremony();
       this.storyOnce('hqBuilt');
     }
     // 朝のラッシュでエレベーターが詰まった（待ち 4分以上）
     if (h === 10 && !this.isWeekend() && this.elevs.some((e) => (e.peakWait || 0) >= 4)) this.storyOnce('firstJam');
   },
-  // 本社フロアが建ったら、来週の平日10時に移転式典
+  // 本社フロアが建ったら告知し、notice 日以上先の月曜の朝に移転式典
   announceCeremony() {
     const wd = this.scenarioDef.wedding;
-    this.flags.weddingNext = this.day - this.weekday + 7;
+    let day = this.day + (wd.notice || 2);
+    while (day % 7 !== 0) day++;
+    this.scn.ceremonyDay = day;
+    this.flags.weddingNext = day;
     const hq = this.byType.headquarters[0];
     const d = this.flags.weddingNext - this.day;
     const when = d === 1 ? '明日（月曜）' : d <= 6 ? `${d}日後の月曜` : '来週の月曜';
@@ -328,7 +348,7 @@ export const DowntownMixin = {
   operatingCost(workday = true) {
     const O = this.scenarioDef && this.scenarioDef.operating;
     if (!O || this.star < O.from || !workday) return 0;
-    const k = 1 + Math.max(0, this.topBuiltFloor()) / O.size;
+    const k = (1 + Math.max(0, this.topBuiltFloor()) / O.size) * ((O.byStar && O.byStar[this.star]) ?? 1);
     let c = 0;
     for (const t of ['office', 'bigOffice']) c += Math.round((this.byType[t] || []).filter((o) => !o.destroyed).length * O[t] * k);
     return c;
@@ -352,6 +372,16 @@ export const DowntownMixin = {
     return B && o.type === 'bigOffice' && this.welfareCount() < B.welfare ? B.penalty : 0;
   },
 
+  // 修繕積立金（★4 から、平日の賃料の一定割合）。collectRent から
+  rentReserve(v) {
+    const R = this.scenarioDef && this.scenarioDef.reserve;
+    const rate = R ? R[Math.min(5, this.star)] || 0 : 0;
+    if (!rate || !v) return 0;
+    const c = Math.round(v * rate);
+    this.spend(c);
+    this.dayLog.reserve = (this.dayLog.reserve || 0) + c;
+    return c;
+  },
   // 直近5営業日の平日の賃料（collectRent から）
   noteRent(v) {
     if (!this.scn || !this.scenarioDef || !this.scenarioDef.economy) return;

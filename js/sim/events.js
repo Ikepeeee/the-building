@@ -705,7 +705,11 @@ export const EventsMixin = {
     }
     const span = wd ? wd.minutes : 180;
     const w = { deadline: force ? this.time + span : this.day * DAY + (wd ? wd.hour * 60 + (wd.minute || 0) + wd.minutes : 14 * 60), people: [], arrived: 0, worst: 0, done: false, cath, legend: !!(wd && wd.ending === 'legend') };
-    if (wd && wd.ending === 'landmark') return this.ceremonyStart(w, wd, ent, force);
+    if (wd && wd.ending === 'landmark') {
+      // 告知のあと、予定の日から（告知の前には始まらない）
+      if (!force && (!this.scn || this.scn.ceremonyDay === undefined || this.day < this.scn.ceremonyDay)) return false;
+      return this.ceremonyStart(w, wd, ent, force);
+    }
     this.wedding = w;
     const endH = Math.floor((w.deadline % DAY) / 60);
     this.ask('wedding', `${vname}で結婚式`,
@@ -812,7 +816,10 @@ export const EventsMixin = {
       }
     } else {
       this.flags.weddingNext = this.day - this.weekday + 7;
-      if (w.landmark) this.msg(`移転式典は延期になりました（${reason}）。来週の月曜にもう一度行います`, 'bad', c.f, c.x + c.w / 2);
+      if (w.landmark) {
+        if (this.scn) this.scn.ceremonyDay = this.flags.weddingNext;
+        this.msg(`移転式典は延期になりました（${reason}）。来週の月曜にもう一度行います`, 'bad', c.f, c.x + c.w / 2);
+      }
       else this.msg(`結婚式は失敗しました（${reason}）。来週もう一度挙げられます`, 'bad', c.f, c.x + c.w / 2);
     }
     this.later(ok ? 90 : 20, () => {

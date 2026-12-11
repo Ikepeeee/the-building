@@ -203,6 +203,7 @@ export const BuildMixin = {
     if (T.only === 'top' && f !== MAX_F) return fail(`${floorName(MAX_F)}にのみ建設できます`);
     if (T.only === 'basement' && top >= 0) return fail('地下にのみ建設できます');
     if (T.only === 'aboveGround' && f < 0) return fail('地上にのみ建設できます');
+    if (T.only === 'shallow' && f < (T.minF ?? 0)) return fail(`${floorName(T.minF ?? 0)}より上にのみ建設できます`);
     if (T.only === 'lobbyFloor' && !LOBBY_SET.has(f)) return fail('ロビー階にのみ建設できます');
     if (T.only === 'ground' && f !== 0) return fail('1Fにのみ建設できます');
     if (this.outdoorBlockedRows(f, top, x, w)) return fail('屋外施設の上には建てられません');
